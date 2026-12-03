@@ -30,7 +30,11 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.toolTip = "GDW Vault (nativo)"
 
         rebuild()
-
+        ReleaseChecker.shared.start { [weak self] update in
+            self?.item.button?.toolTip = update.map {
+                "GDW Vault — versión \($0.version) disponible"
+            } ?? "GDW Vault (nativo)"
+        }
     }
 
     /// Icono de la barra de menús: template image (negro + alfa); macOS la pinta
@@ -96,6 +100,21 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        if let update = ReleaseChecker.shared.availableUpdate {
+            let updateItem = NSMenuItem(
+                title: "Nueva versión \(update.version) disponible",
+                action: #selector(openRelease(_:)),
+                keyEquivalent: "")
+            updateItem.target = self
+            updateItem.representedObject = update.url
+            menu.addItem(updateItem)
+        }
+        let checkUpdates = NSMenuItem(
+            title: "Buscar actualizaciones…",
+            action: #selector(checkForUpdates),
+            keyEquivalent: "")
+        checkUpdates.target = self
+        menu.addItem(checkUpdates)
         let usage = NSMenuItem(title: "Seguridad y uso…", action: #selector(showUsageNotice), keyEquivalent: "")
         usage.target = self
         menu.addItem(usage)
@@ -117,6 +136,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        ReleaseChecker.shared.checkIfDue()
         rebuild()
     }
 
@@ -131,6 +151,44 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: - Actions
+
+    @objc private func openRelease(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              NSWorkspace.shared.open(url) else {
+            infoAlert("No se pudo abrir la versión", "Abre la página de releases de GDW Vault en GitHub.", warning: true)
+            return
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        ReleaseChecker.shared.checkNow { [weak self] result in
+            guard let self else { return }
+            self.rebuild()
+            let alert = NSAlert()
+            switch result {
+            case .success(let update):
+                if let update {
+                    alert.messageText = "Nueva versión disponible"
+                    alert.informativeText = "GDW Vault \(update.version) está disponible."
+                    alert.addButton(withTitle: "Ver release")
+                    alert.addButton(withTitle: "Ahora no")
+                    alert.alertStyle = .informational
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.open(update.url)
+                    }
+                    return
+                }
+                alert.messageText = "Tienes la versión más reciente"
+                alert.informativeText = "No hay una versión más reciente de GDW Vault."
+            case .failure(let error):
+                alert.messageText = "No se pudieron buscar actualizaciones"
+                alert.informativeText = error.localizedDescription
+                alert.alertStyle = .warning
+            }
+            alert.addButton(withTitle: "Aceptar")
+            alert.runModal()
+        }
+    }
 
     @objc private func chooseImportFile() {
         let panel = NSOpenPanel()

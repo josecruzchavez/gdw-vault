@@ -16,7 +16,7 @@ necesarias a ese destino.
 - **Versión:** [VERSION](./VERSION)
 - **Costo:** gratis; descarga y uso sin costo. Donaciones opcionales.
 - **CLI:** `gdw-vault version`
-- **Descargar ahora (recomendado):** [instalador `.pkg` v1.7.0](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.pkg)
+- **Descargar ahora (recomendado):** [instalador `.pkg` v1.7.1](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.1-universal.pkg)
 - **Otras descargas y versiones:** [GitHub Releases](https://github.com/josecruzchavez/gdw-vault/releases/latest)
 - **Homebrew:** [tap de GDW Vault](https://github.com/josecruzchavez/homebrew-gdw-vault)
 - **Extensión para VS Code / GitHub Copilot (solo macOS):** [GDW Vault MCP en Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=JosCruzChvez.gdw-vault-mcp)
@@ -140,11 +140,11 @@ del Llavero.
 
 ### Instalación desde una release
 
-Descargas directas de la release actual **v1.7.0**:
+Descargas directas de la release actual **v1.7.1**:
 
-- [Instalador recomendado `.pkg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.pkg): instala la app y configura el servicio y la CLI.
-- [App `.dmg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.dmg): abre el disco y arrastra **GDW Vault.app** a **Aplicaciones**.
-- [App `.zip`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.zip): alternativa al DMG para instalación manual.
+- [Instalador recomendado `.pkg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.1-universal.pkg): instala la app y configura el servicio y la CLI.
+- [App `.dmg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.1-universal.dmg): abre el disco y arrastra **GDW Vault.app** a **Aplicaciones**.
+- [App `.zip`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.1-universal.zip): alternativa al DMG para instalación manual.
 - [Checksums SHA-256](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/SHA256SUMS.txt).
 
 La app universal funciona en Macs Apple Silicon e Intel, y está firmada y

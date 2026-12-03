@@ -1,5 +1,11 @@
 # Historial de cambios
 
+## 1.7.1 — 2026-12-03
+
+- Añade comprobación de versiones de GitHub Releases al iniciar y como máximo
+  cada 72 horas, con aviso discreto en el menú y búsqueda manual. No descarga
+  ni instala actualizaciones automáticamente.
+
 ## 1.7.0 — 2026-12-03
 
 - Añade contexto por conexión para que los clientes MCP reciban instrucciones,
