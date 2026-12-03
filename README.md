@@ -16,7 +16,7 @@ necesarias a ese destino.
 - **Versión:** [VERSION](./VERSION)
 - **Costo:** gratis; descarga y uso sin costo. Donaciones opcionales.
 - **CLI:** `gdw-vault version`
-- **Descargar ahora (recomendado):** [instalador `.pkg` v1.6.2](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.6.2-universal.pkg)
+- **Descargar ahora (recomendado):** [instalador `.pkg` v1.7.0](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.pkg)
 - **Otras descargas y versiones:** [GitHub Releases](https://github.com/josecruzchavez/gdw-vault/releases/latest)
 - **Homebrew:** [tap de GDW Vault](https://github.com/josecruzchavez/homebrew-gdw-vault)
 - **Extensión para VS Code / GitHub Copilot (solo macOS):** [GDW Vault MCP en Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=JosCruzChvez.gdw-vault-mcp)
@@ -140,11 +140,11 @@ del Llavero.
 
 ### Instalación desde una release
 
-Descargas directas de la release actual **v1.6.2**:
+Descargas directas de la release actual **v1.7.0**:
 
-- [Instalador recomendado `.pkg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.6.2-universal.pkg): instala la app y configura el servicio y la CLI.
-- [App `.dmg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.6.2-universal.dmg): abre el disco y arrastra **GDW Vault.app** a **Aplicaciones**.
-- [App `.zip`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.6.2-universal.zip): alternativa al DMG para instalación manual.
+- [Instalador recomendado `.pkg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.pkg): instala la app y configura el servicio y la CLI.
+- [App `.dmg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.dmg): abre el disco y arrastra **GDW Vault.app** a **Aplicaciones**.
+- [App `.zip`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.0-universal.zip): alternativa al DMG para instalación manual.
 - [Checksums SHA-256](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/SHA256SUMS.txt).
 
 La app universal funciona en Macs Apple Silicon e Intel, y está firmada y
@@ -205,16 +205,33 @@ open -a "GDW Vault"
 - Candado verde en la barra de estado.
 - Menú con tus grupos (📁) y conexiones por protocolo (🖥 sftp, 📂 ftp, 🌐 web).
 - **Administrar conexiones…** → ventana con tabla de todas las conexiones:
-  buscador, doble clic para editar, y botones Nueva / Editar / Eliminar.
+  buscador, doble clic para editar, y botones Actualizar / Nueva / Editar /
+  Eliminar. «Actualizar conexiones» en el menú también recarga la tabla abierta.
+- **Reiniciar GDW Vault** → reinicia la app mediante su LaunchAgent si el
+  servicio está instalado y activo. Esta opción requiere que la interfaz aún
+  responda; si la app está completamente bloqueada, habrá que reiniciarla desde
+  macOS o la terminal.
+- **Abrir registro de diagnóstico…** → abre
+  `~/Library/Application Support/GDWVault/diagnostics.log`. Registra inicios y
+  cierres de proceso, bloqueos del hilo principal y esperas/operaciones SQLite
+  lentas; no incluye consultas SQL ni credenciales. Conserva también un archivo
+  rotado (`diagnostics.log.1`) para limitar su tamaño.
 - **Llaves de acceso…** → ventana para administrar llaves SSH: nombre, ruta
   de la llave pública y de la llave privada (con selector de archivos).
 - **Nueva conexión…** (⌘N) → formulario para dar de alta accesos manualmente
   (grupo, nombre, host, puerto, protocolo, usuario, password y notas).
+  **Contexto para IA** permite guardar alias, rutas e instrucciones propias
+  para esa conexión; se comparte con los clientes MCP en búsquedas y detalles.
+  No guardes passwords ni tokens en ese campo.
   Los campos extra dependen del protocolo: **mysql/postgres** piden
   «Base de datos» (obligatoria); **website/admin** piden «URL».
   En **ssh/sftp** puedes elegir autenticación por **Password** o por
   **Llave SSH** (elige una de las llaves guardadas) y usar **Probar acceso…**
   para validar la conexión real antes de guardar. La opción independiente
+  **Túnel externo (indicativo)** marca conexiones cuyo acceso depende de
+  WireGuard, Adobe Commerce u otro túnel administrado externamente. Es solo una
+  etiqueta: GDW Vault no inicia ni detecta el túnel y la opción no sustituye ni
+  cambia la autenticación SSH configurada. La opción independiente
   **Permitir lectura de archivos sensibles** viene desactivada y también puede
   cambiarse desde el detalle de la conexión, sin abrir la edición; si se activa,
   cada llamada que mencione un nombre protegido requiere `confirm=true` y Touch
@@ -244,6 +261,10 @@ gdw-vault import ~/Downloads/sites.xml  # importar FileZilla
 gdw-vault delete 14                   # eliminar conexión por id (y su secreto)
 gdw-vault exec "Nombre" -- <comando>  # ejecutar con el secreto inyectado
 ```
+
+`gdw-vault list` muestra una sugerencia para ejecutar **MCP: Reload Servers**
+si necesitas que GDW Vault aparezca o se actualice en Copilot. Si no puede
+consultar el servicio local, informa el error y muestra la misma sugerencia.
 
 ## Integración MCP
 
@@ -315,7 +336,9 @@ Herramientas disponibles:
 | Tool | Touch ID |
 |---|---|
 | `list_groups` | No |
-| `list_connections` | No |
+| `search_connections` | No (búsqueda aproximada por nombre, grupo, protocolo, host, usuario y detalles) |
+| `list_connections` | No (consulta la lista actual en cada llamada) |
+| `refresh_connections` | No (vuelve a consultar la base de datos y devuelve la lista actualizada) |
 | `get_connection` | No (host/usuario/puerto, sin secreto) |
 | `get_connection_password` | **Sí** — pide huella antes de entregar |
 | `create_connection` | No (requiere group_name, name, protocol) |

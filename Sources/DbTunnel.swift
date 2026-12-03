@@ -24,59 +24,151 @@ final class DbTunnel {
         case ambiguous([String])
     }
 
+    struct ConnectionMatch {
+        let connection: [String: Any]
+        let score: Int
+    }
+
     /// Resuelve un nombre de conexión: exacta (sin distinguir mayúsculas), parcial
-    /// en ambos sentidos y por último difusa (typos vía distancia Levenshtein).
+    /// en ambos sentidos y por último aproximada sobre los metadatos de conexión.
     /// Devuelve el registro completo (con keychain_account).
     func resolveConnection(name: String, protocols: Set<String>) -> Resolve {
         let candidates = store.listConnections().filter { protocols.contains($0["protocol"] as? String ?? "") }
-        let lower = name.lowercased()
+        let lower = Self.normalized(name)
         var matched: [String: Any]?
-        if let exact = candidates.first(where: { ($0["name"] as? String)?.lowercased() == lower }) {
+        if let exact = candidates.first(where: { Self.normalized($0["name"] as? String ?? "") == lower }) {
             matched = exact
         } else {
             let partial = candidates.filter {
                 guard let n = $0["name"] as? String else { return false }
-                return n.lowercased().contains(lower) || lower.contains(n.lowercased())
+                let normalizedName = Self.normalized(n)
+                return normalizedName.contains(lower) || lower.contains(normalizedName)
             }
             if partial.count == 1 { matched = partial.first }
             if partial.count > 1 {
-                return .ambiguous(partial.compactMap { $0["name"] as? String })
+                return .ambiguous(Self.describe(partial))
             }
-            // Difusa SOLO si el parcial no encontró nada: tolerar typos
-            // ("loclahost" → "Localhost"); no sobrescribe un match parcial.
             if matched == nil {
-                // Orden: distancia, luego que el nombre TERMINE con lo escrito
-                // (el sufijo suele ser la parte distintiva: "…2026"), luego más corto.
-                func rank(_ row: [String: Any]) -> (Int, Int, Int) {
-                    let n = (row["name"] as? String ?? "").lowercased()
-                    return (Self.levenshtein(lower, n),
-                            n.hasSuffix(lower) ? 0 : 1,
-                            -n.count)
+                let ranked = searchConnections(query: name, protocols: protocols, candidates: candidates)
+                if ranked.count == 1, ranked[0].score >= 3 {
+                    matched = ranked[0].connection
                 }
-                let ranked = candidates
-                    .filter { rank($0).0 <= Self.fuzzyThreshold(lower) }
-                    .sorted { rank($0) < rank($1) }
-                if ranked.count == 1 { matched = ranked[0] }
                 if ranked.count > 1 {
-                    // Ganador claro: estrictamente mejor que el segundo.
-                    if rank(ranked[0]) < rank(ranked[1]) {
-                        matched = ranked[0]
+                    if ranked[0].score >= 3, ranked[0].score > ranked[1].score {
+                        matched = ranked[0].connection
                     } else {
-                        return .ambiguous(ranked.map { $0["name"] as? String ?? "?" })
+                        return .ambiguous(Self.describe(ranked.prefix(5).map(\.connection)))
                     }
                 }
             }
         }
         guard let row = matched else {
-            let available = candidates.compactMap { $0["name"] as? String }.prefix(8).joined(separator: ", ")
+            let available = candidates.prefix(8).map { $0["name"] as? String ?? "?" }.joined(separator: ", ")
             return .notFound(available.isEmpty ? "No hay conexiones de ese tipo." : "Conexiones disponibles: \(available)…")
         }
         return .found(store.findConnection(id: row["id"] as? Int) ?? row)
     }
 
-    /// Tolerancia de typos proporcional al largo (1 para cortos, hasta 3).
-    private static func fuzzyThreshold(_ s: String) -> Int {
-        max(1, min(3, s.count / 3))
+    func searchConnections(
+        query: String,
+        protocols: Set<String>? = nil,
+        candidates: [[String: Any]]? = nil,
+        limit: Int = 10
+    ) -> [ConnectionMatch] {
+        let queryTokens = Self.tokens(query).filter { !Self.stopWords.contains($0) }
+        guard !queryTokens.isEmpty else { return [] }
+        let rows = candidates ?? store.listConnections()
+        return rows
+            .filter { row in
+                guard let protocols else { return true }
+                return protocols.contains((row["protocol"] as? String ?? "").lowercased())
+            }
+            .compactMap { row -> ConnectionMatch? in
+                let details = store.detailsDict(from: row)
+                let fields: [(String, Int)] = [
+                    (row["name"] as? String ?? "", 6),
+                    (row["group_name"] as? String ?? "", 5),
+                    (row["protocol"] as? String ?? "", 3),
+                    (row["host"] as? String ?? "", 3),
+                    (row["username"] as? String ?? "", 2),
+                    (row["notes"] as? String ?? "", 3),
+                    (details.values.joined(separator: " "), 3),
+                ]
+                let fieldTokens = fields.map { (Self.tokens($0.0), $0.1) }
+                var score = 0
+                for queryToken in queryTokens {
+                    let variants = Self.searchVariants(for: queryToken)
+                    let best = fieldTokens.reduce(0) { current, field in
+                        let match = variants.map { variant in
+                            Self.tokenScore(variant, against: field.0, weight: field.1)
+                        }.max() ?? 0
+                        return max(current, match)
+                    }
+                    score += best
+                }
+                guard score > 0 else { return nil }
+                return ConnectionMatch(connection: row, score: score)
+            }
+            .sorted {
+                if $0.score != $1.score { return $0.score > $1.score }
+                let leftGroup = $0.connection["group_name"] as? String ?? ""
+                let rightGroup = $1.connection["group_name"] as? String ?? ""
+                if leftGroup != rightGroup { return leftGroup.localizedCaseInsensitiveCompare(rightGroup) == .orderedAscending }
+                return ($0.connection["name"] as? String ?? "")
+                    .localizedCaseInsensitiveCompare($1.connection["name"] as? String ?? "") == .orderedAscending
+            }
+            .prefix(max(1, limit))
+            .map { $0 }
+    }
+
+    private static let stopWords: Set<String> = [
+        "a", "al", "de", "del", "el", "en", "la", "las", "los", "mi", "por",
+        "para", "un", "una", "the", "of", "for", "to", "my", "connection",
+        "connections", "conexion", "conexiones", "server", "servidor",
+    ]
+
+    private static func normalized(_ value: String) -> String {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .lowercased()
+    }
+
+    private static func tokens(_ value: String) -> [String] {
+        normalized(value)
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+    }
+
+    private static func searchVariants(for token: String) -> [String] {
+        let aliases: [[String]] = [
+            ["prod", "produccion", "production", "live"],
+            ["stage", "staging", "preprod", "preproduction", "preproduccion"],
+            ["dev", "development", "desarrollo"],
+            ["test", "testing", "prueba", "pruebas", "qa"],
+        ]
+        return [token] + (aliases.first(where: { $0.contains(token) }) ?? [])
+    }
+
+    private static func tokenScore(_ query: String, against tokens: [String], weight: Int) -> Int {
+        var best = 0
+        for token in tokens {
+            if query == token {
+                best = max(best, weight)
+            } else if token.contains(query) || query.contains(token) {
+                best = max(best, max(1, weight - 1))
+            } else if query.count >= 4,
+                      levenshtein(query, token) <= max(1, min(2, query.count / 4)) {
+                best = max(best, max(3, weight / 2))
+            }
+        }
+        return best
+    }
+
+    private static func describe(_ rows: [[String: Any]]) -> [String] {
+        rows.map {
+            let name = $0["name"] as? String ?? "?"
+            let group = $0["group_name"] as? String ?? "?"
+            return "\(group) :: \(name)"
+        }
     }
 
     private static func levenshtein(_ a: String, _ b: String) -> Int {

@@ -2,6 +2,8 @@ import Foundation
 import LocalAuthentication
 
 enum TouchId {
+    private static let synchronousAuthorizationLock = NSLock()
+
     /// Pide Touch ID (o password del equipo como fallback) antes de ejecutar una acción sensible.
     static func authorize(reason: String, completion: @escaping (Bool) -> Void) {
         let context = LAContext()
@@ -22,6 +24,9 @@ enum TouchId {
     }
 
     static func authorizeSync(reason: String, timeout: TimeInterval = 60) -> Bool {
+        synchronousAuthorizationLock.lock()
+        defer { synchronousAuthorizationLock.unlock() }
+
         let semaphore = DispatchSemaphore(value: 0)
         var granted = false
         authorize(reason: reason) { success in

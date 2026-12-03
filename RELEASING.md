@@ -43,17 +43,44 @@ se guardan en los artefactos del release.
 ## Publicar una versión
 
 1. Actualiza `VERSION`, los enlaces de descarga versionados en `README.md` y
-   agrega las notas correspondientes en `CHANGELOG.md`.
-2. Sube esos cambios a la rama principal.
-3. Crea y publica un tag que coincida exactamente con `VERSION`; para `1.6.1`:
+   agrega las notas correspondientes en `CHANGELOG.md` bajo un encabezado
+   `## VERSION — YYYY-MM-DD`.
+2. Ejecuta `./build.sh` y `python3 tests/smoke_test.py`; revisa además la
+   compilación universal en el workflow antes de publicar.
+3. Sube los cambios a la rama principal y crea/publica un tag que coincida
+   exactamente con `VERSION`; por ejemplo:
 
    ```bash
-   git tag -a v1.6.1 -m "GDW Vault 1.6.1"
-   git push origin v1.6.1
+   VERSION="$(tr -d '[:space:]' < VERSION)"
+   git tag -a "v$VERSION" -m "GDW Vault $VERSION"
+   git push origin main
+   git push origin "v$VERSION"
    ```
 
-4. Revisa la ejecución **Actions → Release** y verifica el `.dmg`, el `.zip` y
-   el `.pkg` en GitHub Releases, además de `SHA256SUMS.txt`.
+   El tag activa `.github/workflows/release.yml`, que compila, firma, notariza y
+   publica `.dmg`, `.zip`, `.pkg` y `SHA256SUMS.txt`. Las notas de GitHub Release
+   se extraen de la sección correspondiente de `CHANGELOG.md`.
+4. Espera a que termine **Actions → Release** y verifica que todos los assets
+   estén disponibles en GitHub Releases antes de actualizar los canales de
+   distribución.
+5. En el repositorio `homebrew-gdw-vault`, actualiza `version` en
+   `Casks/gdw-vault.rb` y usa el digest SHA-256 del ZIP publicado; no reutilices
+   el checksum anterior:
+
+   ```bash
+   VERSION="$(tr -d '[:space:]' < ../gdw-vault/VERSION)"
+   gh api "repos/josecruzchavez/gdw-vault/releases/tags/v$VERSION" \
+     --jq '.assets[] | select(.name | endswith("-universal.zip")) | .digest | sub("sha256:"; "")'
+   ```
+
+   Ejecuta `brew audit --cask --strict josecruzchavez/gdw-vault/gdw-vault`,
+   `brew style ./Casks/gdw-vault.rb` y `brew livecheck --cask
+   josecruzchavez/gdw-vault/gdw-vault`; después sube los cambios del tap.
+6. En `gdw-vault-website`, actualiza `VERSION` en `src/config.ts` y la versión
+   y URL del instalador en `public/llms.txt` y `public/llms-full.txt`. Valida
+   con `npm ci && npm run build` y publica el repositorio según la integración
+   configurada con Cloudflare Pages.
+7. Comprueba los enlaces del sitio, el cask y los assets de la release.
 
 El workflow no publica una versión si falta una credencial, el tag no coincide,
 la firma falla o Apple rechaza la notarización.

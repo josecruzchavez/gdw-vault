@@ -16,11 +16,14 @@ Uso:
     python3 tests/smoke_test.py --interactive  # incluye pruebas con Touch ID
 """
 import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import queue
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,7 +31,8 @@ APP = os.environ.get("GDW_VAULT_BIN") or os.path.join(PROJECT_DIR, "gdw-vault")
 DB = os.path.expanduser("~/Library/Application Support/GDWVault/vault.db")
 
 EXPECTED_TOOLS = [
-    "list_groups", "list_connections", "get_connection",
+    "search_connections", "list_groups", "list_connections",
+    "refresh_connections", "get_connection",
     "get_connection_password", "create_connection", "update_connection",
     "delete_connection", "list_keys", "db_query", "ssh_exec", "ssh_native_exec",
     "get_connection_command", "run_with_secret", "http_request",
@@ -38,7 +42,31 @@ SMOKE_GROUP = "GDW-Smoke"
 SMOKE_DB = "Smoke Test Conn"        # mysql, 127.0.0.1 (sin password)
 SMOKE_SSH = "Smoke SSH"             # sftp, 1.2.3.4 (sin password)
 SMOKE_API = "Smoke API"             # api, URL ficticia (sin token)
+SMOKE_CONCURRENT_API = "Smoke Concurrent API"
+SMOKE_CONCURRENT_API_2 = "Smoke Concurrent API 2"
 SMOKE_REAL = "Localhost"            # conexión real opcional para interactivas
+
+
+class ConcurrencyProbeHandler(BaseHTTPRequestHandler):
+    lock = threading.Lock()
+    started = 0
+    both_started = threading.Event()
+
+    def do_GET(self):
+        with self.lock:
+            type(self).started += 1
+            if type(self).started >= 2:
+                type(self).both_started.set()
+        ready = type(self).both_started.wait(timeout=5)
+        body = b'{"ok":true}' if ready else b'{"ok":false}'
+        self.send_response(200 if ready else 503)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, _format, *_args):
+        pass
 
 
 class McpClient:
@@ -50,23 +78,35 @@ class McpClient:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True)
         self.next_id = 1
+        self.responses = queue.Queue()
+        self.pending_responses = {}
+        self.reader = threading.Thread(target=self._read_responses, daemon=True)
+        self.reader.start()
+
+    def _read_responses(self):
+        for line in self.proc.stdout:
+            try:
+                self.responses.put(json.loads(line))
+            except json.JSONDecodeError:
+                continue
 
     def send(self, payload):
         self.proc.stdin.write(json.dumps(payload) + "\n")
         self.proc.stdin.flush()
 
     def recv(self, want_id, timeout=30):
+        if want_id in self.pending_responses:
+            return self.pending_responses.pop(want_id)
         deadline = time.time() + timeout
         while time.time() < deadline:
-            line = self.proc.stdout.readline()
-            if not line:
-                return None
             try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+                data = self.responses.get(timeout=max(0, deadline - time.time()))
+            except queue.Empty:
+                return None
             if data.get("id") == want_id:
                 return data
+            if "id" in data:
+                self.pending_responses[data["id"]] = data
         return None
 
     def initialize(self):
@@ -108,13 +148,28 @@ def cleanup_smoke_rows():
     """Borra las conexiones de prueba directo de la BD (sin Touch ID)."""
     try:
         con = sqlite3.connect(DB)
-        con.execute("DELETE FROM connections WHERE name IN (?, ?, ?, ?)",
-                    (SMOKE_DB, SMOKE_DB + " 2", SMOKE_SSH, SMOKE_API))
+        con.execute("DELETE FROM connections WHERE name IN (?, ?, ?, ?, ?, ?)",
+                    (SMOKE_DB, SMOKE_DB + " 2", SMOKE_SSH, SMOKE_API,
+                     SMOKE_CONCURRENT_API, SMOKE_CONCURRENT_API_2))
         con.execute("DELETE FROM groups WHERE name = ?", (SMOKE_GROUP,))
         con.commit()
         con.close()
     except Exception as exc:
         print(f"  (aviso: limpieza falló: {exc})")
+
+
+def set_smoke_ai_context(name, context):
+    """Adds non-secret AI context to a disposable smoke-test connection."""
+    con = sqlite3.connect(DB)
+    row = con.execute(
+        "SELECT id, details FROM connections WHERE name = ?", (name,)).fetchone()
+    if row:
+        details = json.loads(row[1] or "{}")
+        details["ai_context"] = context
+        con.execute("UPDATE connections SET details = ? WHERE id = ?",
+                    (json.dumps(details), row[0]))
+        con.commit()
+    con.close()
 
 
 class Suite:
@@ -145,6 +200,67 @@ class Suite:
     def connection_exists(self, name):
         r = self.tool_result("list_connections", {})
         return any(x.get("name") == name for x in r.get("connections", []))
+
+
+def check_mcp_concurrency(s):
+    handler = ConcurrencyProbeHandler
+    with handler.lock:
+        handler.started = 0
+        handler.both_started.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        created = [
+            s.tool_result("create_connection", {
+                "group_name": SMOKE_GROUP, "name": name,
+                "protocol": "api", "url": f"http://127.0.0.1:{port}",
+                "auth_type": "none"})
+            for name in (SMOKE_CONCURRENT_API, SMOKE_CONCURRENT_API_2)
+        ]
+        if any(result.get("ok") is not True for result in created):
+            s.check("concurrencia MCP: conexión HTTP local creada",
+                    False, str(created)[:150])
+            return
+
+        client = s.client
+        request_ids = []
+        for name in (SMOKE_CONCURRENT_API, SMOKE_CONCURRENT_API_2):
+            request_id = client.next_id
+            client.next_id += 1
+            request_ids.append(request_id)
+            client.send({
+                "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                "params": {"name": "http_request", "arguments": {
+                    "name": name, "path": "/barrier",
+                    "timeout": 10,
+                }},
+            })
+
+        ping_id = client.next_id
+        client.next_id += 1
+        client.send({"jsonrpc": "2.0", "id": ping_id, "method": "ping"})
+        ping = client.recv(ping_id, timeout=3)
+        s.check("concurrencia MCP: ping responde durante llamadas HTTP",
+                ping is not None and "result" in ping,
+                str(ping)[:150])
+
+        results = []
+        for request_id in request_ids:
+            response = client.recv(request_id, timeout=12)
+            try:
+                results.append(json.loads(
+                    response["result"]["content"][0]["text"]))
+            except (TypeError, KeyError, json.JSONDecodeError):
+                results.append({})
+        statuses = [result.get("status") for result in results]
+        s.check("concurrencia MCP: dos peticiones HTTP solapadas completan",
+                statuses == [200, 200], str(statuses))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def run_unattended(s):
@@ -182,11 +298,45 @@ def run_unattended(s):
     s.check("create_connection sftp: crea y devuelve id",
             r.get("ok") is True and isinstance(r.get("id"), int), str(r)[:120])
 
+    set_smoke_ai_context(
+        SMOKE_SSH,
+        "Magento root path is /var/www/html; this connection is also called gym test.")
+
     # 5. list_connections contiene las de prueba
     r = s.tool_result("list_connections", {})
     names = [x.get("name") for x in r.get("connections", [])]
     s.check("list_connections: contiene las de prueba",
             SMOKE_DB in names and SMOKE_SSH in names, str(names)[:120])
+
+    r = s.tool_result("search_connections", {"query": "mysql smoke test"})
+    matches = r.get("matches", [])
+    first = matches[0].get("connection", {}) if matches else {}
+    s.check("search_connections: encuentra candidatos por palabras relacionadas",
+            r.get("count", 0) > 0 and first.get("name") == SMOKE_DB,
+            str(r)[:160])
+
+    r = s.tool_result("search_connections", {"query": "magento root path"})
+    matches = r.get("matches", [])
+    first = matches[0].get("connection", {}) if matches else {}
+    s.check("search_connections: busca en el contexto para IA",
+            first.get("name") == SMOKE_SSH
+            and "/var/www/html" in first.get("ai_context", ""),
+            str(r)[:160])
+
+    r = s.tool_result("update_connection", {
+        "name": SMOKE_SSH, "notes": "updated by smoke test"})
+    s.check("update_connection: conserva el contexto para IA",
+            r.get("ok") is True, str(r)[:120])
+    r = s.tool_result("get_connection", {"name": SMOKE_SSH})
+    s.check("get_connection: devuelve contexto para IA",
+            "/var/www/html" in r.get("ai_context", ""), str(r)[:160])
+
+    r = s.tool_result("refresh_connections", {"group_name": SMOKE_GROUP})
+    refreshed_names = [x.get("name") for x in r.get("connections", [])]
+    s.check("refresh_connections: consulta y devuelve la lista actual del grupo",
+            r.get("refreshed") is True and r.get("count") == 2
+            and SMOKE_DB in refreshed_names and SMOKE_SSH in refreshed_names,
+            str(r)[:160])
 
     # 6. get_connection por nombre parcial
     r = s.tool_result("get_connection", {"name": "smoke t"})
@@ -313,6 +463,8 @@ def run_unattended(s):
     s.check("http_request: falta de token reportada",
             r.get("ok") is False and "token" in r.get("error", ""),
             str(r)[:150])
+
+    check_mcp_concurrency(s)
 
 
 def run_interactive(s):

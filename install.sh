@@ -19,7 +19,7 @@ LAUNCH_AGENT_HELPER="$(dirname "$0")/scripts/setup-launch-agent.sh"
 
 uninstall() {
     echo "==> Deteniendo y desinstalando…"
-    "$LAUNCH_AGENT_HELPER" remove
+    bash "$LAUNCH_AGENT_HELPER" remove
     rm -f "$PLIST"
     rm -rf "$INSTALLED_APP"
     echo "✓ Desinstalado. La base de datos (~/Library/Application Support/GDWVault) y el Keychain se conservan."
@@ -46,13 +46,13 @@ echo "==> Firmando con '$SIGN_IDENTITY'…"
 # 1. Copiar a /Applications
 echo "==> Instalando en /Applications…"
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
-rm -rf "$INSTALLED_APP"
-cp -R "$APP_DIR" "$INSTALLED_APP"
+sudo rm -rf "$INSTALLED_APP"
+sudo cp -R "$APP_DIR" "$INSTALLED_APP"
 codesign --verify --strict "$INSTALLED_APP"
 
 # 2. LaunchAgent: arranca al iniciar sesión y registra el servicio XPC
 echo "==> Registrando LaunchAgent…"
-GDW_VAULT_APP_PATH="$INSTALLED_APP" "$LAUNCH_AGENT_HELPER" install
+GDW_VAULT_APP_PATH="$INSTALLED_APP" bash "$LAUNCH_AGENT_HELPER" install
 
 # Eliminar la copia de build/: solo debe existir UNA app (la instalada),
 # si no Spotlight/Launchpad la muestran duplicada.

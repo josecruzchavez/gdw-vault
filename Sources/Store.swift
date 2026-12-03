@@ -122,7 +122,7 @@ final class Store {
             _ = DatabaseIPCClient.shared.perform(operation: "exec", sql: sql)
             return
         }
-        withDatabaseQueue { execLocal(sql) }
+        withDatabaseQueue("exec") { execLocal(sql) }
     }
 
     private func execLocal(_ sql: String) {
@@ -140,11 +140,49 @@ final class Store {
         return result == SQLITE_OK
     }
 
-    private func withDatabaseQueue<T>(_ work: () -> T) -> T {
+    private func withDatabaseQueue<T>(_ operation: String, work: () -> T) -> T {
         if DispatchQueue.getSpecific(key: databaseQueueKey) != nil {
-            return work()
+            return measureDatabaseOperation(operation, work: work)
         }
-        return databaseQueue.sync(execute: work)
+        let waitStarted = DispatchTime.now()
+        let queueWaitTimeout = DispatchWorkItem {
+            DiagnosticLogger.record(
+                "sqlite_queue_wait_exceeded",
+                "operation=\(operation) threshold_ms=2000")
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(
+            deadline: .now() + .seconds(2), execute: queueWaitTimeout)
+        let result = databaseQueue.sync {
+            queueWaitTimeout.cancel()
+            return measureDatabaseOperation(operation, work: work)
+        }
+        let waitMilliseconds = (DispatchTime.now().uptimeNanoseconds - waitStarted.uptimeNanoseconds) / 1_000_000
+        if waitMilliseconds >= 1000 {
+            DiagnosticLogger.record(
+                "sqlite_queue_wait",
+                "operation=\(operation) duration_ms=\(waitMilliseconds)")
+        }
+        return result
+    }
+
+    private func measureDatabaseOperation<T>(_ operation: String, work: () -> T) -> T {
+        let started = DispatchTime.now()
+        let timeout = DispatchWorkItem {
+            DiagnosticLogger.record(
+                "sqlite_operation_exceeded",
+                "operation=\(operation) threshold_ms=2000")
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(
+            deadline: .now() + .seconds(2), execute: timeout)
+        let result = work()
+        timeout.cancel()
+        let elapsed = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+        if elapsed >= 1000 {
+            DiagnosticLogger.record(
+                "sqlite_operation",
+                "operation=\(operation) duration_ms=\(elapsed)")
+        }
+        return result
     }
 
     private func bind(_ stmt: OpaquePointer?, _ params: [Any]) {
@@ -167,7 +205,7 @@ final class Store {
         guard isDatabaseHost else {
             return DatabaseIPCClient.shared.perform(operation: "query", sql: sql, params: params) as? [[String: Any]] ?? []
         }
-        return withDatabaseQueue { queryLocal(sql, params) }
+        return withDatabaseQueue("query") { queryLocal(sql, params) }
     }
 
     private func queryLocal(_ sql: String, _ params: [Any]) -> [[String: Any]] {
@@ -207,7 +245,7 @@ final class Store {
         guard isDatabaseHost else {
             return DatabaseIPCClient.shared.perform(operation: "run", sql: sql, params: params) as? Bool ?? false
         }
-        return withDatabaseQueue { runLocal(sql, params) }
+        return withDatabaseQueue("run") { runLocal(sql, params) }
     }
 
     private func runLocal(_ sql: String, _ params: [Any]) -> Bool {
@@ -233,7 +271,7 @@ final class Store {
     }
 
     func performTransactionLocally(_ statements: [DatabaseStatement]) -> Bool {
-        withDatabaseQueue {
+        withDatabaseQueue("transaction") {
             guard executeRawSQL("BEGIN IMMEDIATE;") else { return false }
             for statement in statements where !runLocal(statement.sql, statement.params) {
                 _ = executeRawSQL("ROLLBACK;")
@@ -749,6 +787,17 @@ final class Store {
             FROM connections c JOIN groups g ON g.id = c.group_id
             ORDER BY g.name COLLATE NOCASE, c.name COLLATE NOCASE
         """)
+    }
+
+    func listConnectionsForMCP() -> [[String: Any]]? {
+        guard !isDatabaseHost else { return listConnections() }
+        return DatabaseIPCClient.shared.perform(
+            operation: "query",
+            sql: """
+                SELECT c.id, c.name, c.host, c.port, c.protocol, c.username, c.details, c.key_id, g.name AS group_name
+                FROM connections c JOIN groups g ON g.id = c.group_id
+                ORDER BY g.name COLLATE NOCASE, c.name COLLATE NOCASE
+            """) as? [[String: Any]]
     }
 
     func findConnection(id: Int? = nil, name: String? = nil) -> [String: Any]? {

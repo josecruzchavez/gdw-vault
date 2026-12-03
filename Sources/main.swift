@@ -85,13 +85,22 @@ struct VaultMain {
 
         // Modo CLI: listar conexiones
         if args.contains("list") {
-            for conn in Store.shared.listConnections() {
+            guard let connections = Store.shared.listConnectionsForMCP() else {
+                FileHandle.standardError.write(Data(
+                    "✕ No se pudo obtener la lista de conexiones del servicio local GDW Vault.\n  Abre GDW Vault y ejecuta “MCP: Reload Servers” en VS Code; después vuelve a intentar.\n".utf8))
+                exit(1)
+            }
+            for conn in connections {
                 let group = conn["group_name"] as? String ?? "-"
                 let name = conn["name"] as? String ?? "-"
                 let host = conn["host"] as? String ?? "-"
                 let user = conn["username"] as? String ?? "-"
                 print("\(group) :: \(name) :: \(host) :: \(user)")
             }
+            if connections.isEmpty {
+                print("No hay conexiones guardadas.")
+            }
+            print("\nPara que GDW Vault aparezca o se actualice en Copilot, ejecuta “MCP: Reload Servers” en VS Code.")
             return
         }
 
@@ -126,6 +135,23 @@ struct VaultMain {
         let delegate = StatusUI()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
+        let mainMenu = NSMenu()
+        let editMenuItem = NSMenuItem(title: "Edición", action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: "Edición")
+        for (title, action, key) in [
+            ("Deshacer", #selector(UndoManager.undo), "z"),
+            ("Rehacer", #selector(UndoManager.redo), "Z"),
+            ("Cortar", #selector(NSText.cut(_:)), "x"),
+            ("Copiar", #selector(NSText.copy(_:)), "c"),
+            ("Pegar", #selector(NSText.paste(_:)), "v"),
+            ("Seleccionar todo", #selector(NSText.selectAll(_:)), "a"),
+        ] {
+            editMenu.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
+            editMenu.items.last?.keyEquivalentModifierMask = .command
+        }
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+        app.mainMenu = mainMenu
         app.run()
     }
 }

@@ -25,6 +25,7 @@ final class HttpClient {
     /// Cookie jar en memoria por conexión: vive lo que vive el servidor MCP.
     private static let jarQueue = DispatchQueue(label: "mx.gdw.vault.http-cookies")
     private static var cookieJars: [Int: [String: String]] = [:]
+    private static var requestLocks: [Int: NSLock] = [:]
 
     private let store = Store.shared
     private let resolver = DbTunnel()
@@ -48,6 +49,12 @@ final class HttpClient {
         }
         let connName = conn["name"] as? String ?? connectionName
         let connId = conn["id"] as? Int ?? 0
+        let connectionLock = Self.jarQueue.sync {
+            Self.requestLocks[connId, default: NSLock()]
+        }
+        connectionLock.lock()
+        defer { connectionLock.unlock() }
+
         let details = store.detailsDict(from: conn)
         let base = details["url"] ?? ""
         let modeRaw = (details["mode"] ?? "lectura").lowercased()

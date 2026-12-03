@@ -100,6 +100,31 @@ independiente. Las consultas y cambios de la bóveda se envían por XPC al
 servicio local de la app; no configures el cliente para abrir directamente el
 archivo SQLite.
 
+Para consultar conexiones recién creadas o modificadas, usa `refresh_connections`.
+La herramienta lee de nuevo la base SQLite local y devuelve la lista actual;
+acepta los mismos filtros opcionales `group_name` y `protocol` que
+`list_connections`. Esta operación no reinicia la aplicación ni el servicio.
+Si el servicio local no responde, la herramienta devuelve un error con la
+sugerencia de abrir GDW Vault y ejecutar **MCP: Reload Servers** en VS Code.
+
+Si no recuerdas el nombre exacto de una conexión, usa `search_connections` con
+palabras del cliente, grupo, entorno, protocolo o host. La búsqueda puntúa
+coincidencias aproximadas y variantes habituales como `prod`/`producción`,
+`dev`/`desarrollo` y `test`/`pruebas`, y devuelve candidatos ordenados. Si hay
+varios candidatos plausibles, confirma cuál usar antes de ejecutar acciones.
+
+Cada proceso MCP puede ejecutar hasta dos herramientas a la vez. Las operaciones
+lentas ya no impiden responder `ping` u otros mensajes del cliente; las
+respuestas se correlacionan por su ID JSON-RPC. Las operaciones SQLite conservan
+su serialización y las autorizaciones Touch ID síncronas se coordinan.
+
+El campo **Contexto para IA** de cada conexión permite guardar alias y detalles
+operativos, por ejemplo una ruta de instalación o un nombre alternativo. Ese
+texto se incluye en `search_connections`, `list_connections`, `refresh_connections`
+y `get_connection`, y también cuenta para la búsqueda aproximada. Es visible
+para los clientes MCP conectados; no guardes passwords, tokens ni otros secretos
+en él.
+
 ## 4. Usar GDW Vault desde Claude Code
 
 Instala GDW Vault con el instalador `.pkg` o Homebrew; ambos configuran el

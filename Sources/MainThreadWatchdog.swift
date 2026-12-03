@@ -39,7 +39,9 @@ final class MainThreadWatchdog {
         lock.unlock()
         guard elapsed > 45_000_000_000 else { return }
 
-        NSLog("GDW Vault: el hilo principal dejó de responder; saliendo para permitir la recuperación automática")
+        DiagnosticLogger.record(
+            "main_thread_stalled",
+            "elapsed_ms=\(elapsed / 1_000_000) action=exit_70")
         exit(70)
     }
 }

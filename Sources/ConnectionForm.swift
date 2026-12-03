@@ -3,7 +3,8 @@ import AppKit
 // Formulario para crear y editar conexiones desde la app de barra de estado.
 // Los campos extra dependen del protocolo: mysql/postgres aceptan base de datos
 // (opcional); website pide URL (sin host ni puerto); ssh/sftp/ftp solo usan los campos base.
-// En ssh/sftp se puede elegir autenticación por password o por llave guardada.
+// En ssh/sftp se puede elegir autenticación por password o por llave guardada,
+// o marcar que el acceso requiere un túnel externo.
 final class ConnectionForm: NSObject, NSWindowDelegate {
     private let store = Store.shared
     private var window: NSWindow!
@@ -28,6 +29,7 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
     private var headerRow: NSGridRow!
     private var urlField: NSTextField!
     private var notesField: NSTextField!
+    private var aiContextView: NSTextView!
     private var authRow: NSGridRow!
     private var keyRow: NSGridRow!
     private var passRow: NSGridRow!
@@ -87,6 +89,22 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
         portField = NSTextField()
         userField = NSTextField()
         notesField = NSTextField()
+        aiContextView = NSTextView()
+        aiContextView.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        aiContextView.isRichText = false
+        aiContextView.isAutomaticQuoteSubstitutionEnabled = false
+        aiContextView.isVerticallyResizable = true
+        aiContextView.isHorizontallyResizable = false
+        aiContextView.autoresizingMask = [.width]
+        aiContextView.textContainerInset = NSSize(width: 4, height: 4)
+        aiContextView.textContainer?.widthTracksTextView = true
+        let aiContextScroll = NSScrollView()
+        aiContextScroll.documentView = aiContextView
+        aiContextScroll.hasVerticalScroller = true
+        aiContextScroll.borderType = .bezelBorder
+        aiContextScroll.translatesAutoresizingMaskIntoConstraints = false
+        aiContextScroll.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        aiContextScroll.toolTip = "Contexto que los clientes MCP pueden leer: alias, rutas e instrucciones. No guardes passwords ni tokens aquí."
         dbField = NSTextField()
         dbField.placeholderString = "(opcional)"
 
@@ -139,7 +157,8 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
         protoPopup.addItems(withTitles: Self.protocols)
 
         authPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        authPopup.addItems(withTitles: ["Password", "Llave SSH"])
+        authPopup.addItems(withTitles: ["Password", "Llave SSH", "Túnel externo (indicativo)"])
+        authPopup.toolTip = "El túnel externo es solo una referencia: GDW Vault no lo inicia ni detecta y no cambia cómo se autentica la conexión."
 
         if let conn = editing {
             nameField.stringValue = conn["name"] as? String ?? ""
@@ -151,6 +170,7 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
             protoPopup.selectItem(withTitle: proto)
             if let groupName = conn["group_name"] as? String { groupField.stringValue = groupName }
             let details = store.detailsDict(from: conn)
+            aiContextView.string = details["ai_context"] ?? ""
             dbField.stringValue = details["database"] ?? ""
             urlField.stringValue = details["url"] ?? ""
             if Self.httpProtocols.contains(proto) {
@@ -166,7 +186,9 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
             }
             sensitiveReadCheckbox.state = details[SensitiveFilePolicy.connectionSetting] == "true"
                 ? .on : .off
-            if details["auth"] == "key", let keyId = conn["key_id"] as? Int,
+            if details["connection_access"] == "tunnel" {
+                authPopup.selectItem(at: 2)
+            } else if details["auth"] == "key", let keyId = conn["key_id"] as? Int,
                let index = keyIds.firstIndex(of: keyId) {
                 authPopup.selectItem(at: 1)
                 keyCombo.selectItem(at: index)
@@ -199,6 +221,7 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
             ("Modo", modePopup),
             ("Permiso adicional", sensitiveReadCheckbox),
             ("Notas", notesField),
+            ("Contexto para IA", aiContextScroll),
         ]
         let grid = NSGridView(numberOfColumns: 2, rows: 0)
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -269,10 +292,12 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
     @objc private func protocolChanged() {
         let proto = protoPopup.titleOfSelectedItem ?? "sftp"
         let keyAuthAvailable = Self.keyProtocols.contains(proto)
-        let usesKey = keyAuthAvailable && authPopup.indexOfSelectedItem == 1
+        let authSelection = authPopup.indexOfSelectedItem
+        let usesKey = keyAuthAvailable && authSelection == 1
+        let usesExternalTunnel = keyAuthAvailable && authSelection == 2
         authRow.isHidden = !keyAuthAvailable
         keyRow.isHidden = !usesKey
-        passRow.isHidden = usesKey
+        passRow.isHidden = usesKey || usesExternalTunnel
         let isHTTP = Self.httpProtocols.contains(proto)
         hostRow.isHidden = isHTTP
         portRow.isHidden = isHTTP
@@ -321,11 +346,14 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
         let host = hostField.stringValue.trimmingCharacters(in: .whitespaces)
         let user = userField.stringValue.trimmingCharacters(in: .whitespaces)
         let notes = notesField.stringValue.trimmingCharacters(in: .whitespaces)
+        let aiContext = aiContextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let proto = protoPopup.titleOfSelectedItem ?? "sftp"
         let secret = passField.stringValue
         let database = dbField.stringValue.trimmingCharacters(in: .whitespaces)
         let url = urlField.stringValue.trimmingCharacters(in: .whitespaces)
-        let usesKeyAuth = Self.keyProtocols.contains(proto) && authPopup.indexOfSelectedItem == 1
+        let authSelection = authPopup.indexOfSelectedItem
+        let usesKeyAuth = Self.keyProtocols.contains(proto) && authSelection == 1
+        let usesExternalTunnel = Self.keyProtocols.contains(proto) && authSelection == 2
 
         guard !groupName.isEmpty, !name.isEmpty else {
             showError("Los campos «Grupo» y «Nombre» son obligatorios.")
@@ -340,6 +368,9 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
             port = value
         }
         var details: [String: String] = [:]
+        if !aiContext.isEmpty {
+            details["ai_context"] = aiContext
+        }
         if Self.dbProtocols.contains(proto), !database.isEmpty {
             details["database"] = database
         }
@@ -359,13 +390,21 @@ final class ConnectionForm: NSObject, NSWindowDelegate {
             }
         }
         if Self.keyProtocols.contains(proto) {
-            details["auth"] = usesKeyAuth ? "key" : "password"
+            if usesExternalTunnel {
+                details["connection_access"] = "tunnel"
+                details["auth"] = details["auth"] ?? "password"
+            } else {
+                details["connection_access"] = nil
+                details["auth"] = usesKeyAuth ? "key" : "password"
+            }
             if sensitiveReadCheckbox.state == .on {
                 details[SensitiveFilePolicy.connectionSetting] = "true"
             }
         }
         var keyId: Int?
-        if usesKeyAuth {
+        if usesExternalTunnel {
+            keyId = editing?["key_id"] as? Int
+        } else if usesKeyAuth {
             let index = keyCombo.indexOfSelectedItem
             guard index >= 0, index < keyIds.count else {
                 showError("Selecciona una llave para la autenticación por llave (o créala en «Llaves de acceso…»).")

@@ -1,5 +1,33 @@
 # Historial de cambios
 
+## 1.7.0 — 2026-12-03
+
+- Añade contexto por conexión para que los clientes MCP reciban instrucciones,
+  alias y rutas operativas del usuario; la búsqueda también consulta ese contexto.
+- Añade la herramienta MCP `search_connections` para encontrar conexiones por
+  palabras relacionadas y aproximadas en sus metadatos, devolviendo candidatos
+  ordenados para resolver nombres imprecisos.
+- Añade la herramienta MCP `refresh_connections` para volver a consultar la
+  lista actual de conexiones y devolver su cantidad, con filtros opcionales.
+- Añade recuperación y diagnóstico: el menú permite actualizar las conexiones,
+  reiniciar GDW Vault y abrir el registro; se registran cierres inesperados y
+  bloqueos del hilo principal, con rotación del log y recuperación mediante el
+  LaunchAgent.
+- Si el servicio local no puede entregar la lista de conexiones, MCP y CLI
+  muestran un error explícito y sugieren abrir GDW Vault y ejecutar
+  **MCP: Reload Servers** en VS Code, en lugar de presentar una lista vacía.
+- Añade la opción informativa **Túnel externo** al administrar una conexión y
+  la muestra en la lista. No inicia ni detecta VPN o túneles.
+- El editor de conexiones admite copiar y pegar en sus campos de texto; el
+  campo de contraseña permite pegar, pero mantiene bloqueada la copia del
+  contenido por seguridad.
+- El servidor MCP ejecuta hasta dos herramientas en paralelo sin bloquear la
+  atención de mensajes; mantiene seguras las respuestas JSON-RPC y el estado de
+  autorización, coordina Touch ID síncrono y serializa las peticiones HTTP que
+  usan la misma conexión. SQLite conserva su cola serial.
+- Añade pruebas MCP para verificar que `ping` responde durante peticiones HTTP
+  simultáneas y que ambas respuestas se correlacionan correctamente.
+
 ## 1.6.2 — 2026-10-31
 
 - Corrige los permisos ejecutables de los scripts del instalador `.pkg` y

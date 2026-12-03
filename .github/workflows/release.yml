@@ -39,6 +39,24 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
+      - name: Extract release notes from changelog
+        run: |
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          awk -v version="$VERSION" '
+            !found && $0 ~ ("^## " version "([[:space:]]|$)") {
+              found = 1
+              next
+            }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > "$NOTES_FILE"
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            echo "No hay notas de publicación para VERSION=$VERSION en CHANGELOG.md." >&2
+            exit 1
+          fi
+          echo "RELEASE_NOTES_PATH=$NOTES_FILE" >> "$GITHUB_ENV"
+
       - name: Import Developer ID certificates
         run: |
           : "${APPLE_CERTIFICATE_P12_BASE64:?Falta el secreto APPLE_CERTIFICATE_P12_BASE64}"
@@ -176,6 +194,9 @@ jobs:
               "$DIST_DIR/$PKG_NAME" \
               "$DIST_DIR/SHA256SUMS.txt" \
               --clobber
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "GDW Vault $VERSION" \
+              --notes-file "$RELEASE_NOTES_PATH"
           else
             gh release create "$GITHUB_REF_NAME" \
               "$DIST_DIR/$DMG_NAME" \
@@ -184,7 +205,7 @@ jobs:
               "$DIST_DIR/SHA256SUMS.txt" \
               --verify-tag \
               --title "GDW Vault $VERSION" \
-              --generate-notes
+              --notes-file "$RELEASE_NOTES_PATH"
           fi
 
       - name: Remove signing material

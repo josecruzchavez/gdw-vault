@@ -5,6 +5,14 @@ import Foundation
 /// VS Code lo lanza como: gdw-vault --mcp
 final class McpServer {
     private let store = Store.shared
+    private let toolQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "mx.gdw.vault.mcp-tools"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+    private let outputLock = NSLock()
 
     func run() {
         let input = FileHandle.standardInput
@@ -51,6 +59,8 @@ final class McpServer {
     private func send(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let line = String(data: data, encoding: .utf8) else { return }
+        outputLock.lock()
+        defer { outputLock.unlock() }
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
     }
 
@@ -88,7 +98,9 @@ final class McpServer {
         case "tools/list":
             result(id, ["tools": toolsManifest()])
         case "tools/call":
-            handleCall(id: id, params: params)
+            toolQueue.addOperation { [weak self] in
+                self?.handleCall(id: id, params: params)
+            }
         default:
             if !(id is NSNull) {
                 error(id, code: -32601, message: "Método no soportado: \(method)")
@@ -99,13 +111,37 @@ final class McpServer {
     private func toolsManifest() -> [[String: Any]] {
         [
             [
+                "name": "search_connections",
+                "description": "Busca conexiones por palabras aproximadas o relacionadas en nombre, grupo, protocolo, host, usuario, contexto para IA y detalles (por ejemplo prod/producción, dev/desarrollo, test/pruebas). Devuelve candidatos ordenados; si hay varios, elige con el usuario antes de ejecutar acciones.",
+                "inputSchema": [
+                    "type": "object",
+                    "required": ["query"],
+                    "properties": [
+                        "query": ["type": "string", "description": "Palabras relacionadas con el grupo, cliente, entorno, protocolo, host o usuario; no necesita ser el nombre exacto"],
+                        "protocol": ["type": "string", "description": "Filtro opcional, por ejemplo ssh, sftp, mysql o api"],
+                        "limit": ["type": "integer", "description": "Máximo de candidatos (1-20, default 10)"],
+                    ],
+                ],
+            ],
+            [
                 "name": "list_groups",
                 "description": "Lista los grupos (carpetas) guardados en el vault local.",
                 "inputSchema": ["type": "object", "properties": [:]],
             ],
             [
                 "name": "list_connections",
-                "description": "Lista conexiones sin revelar secretos. Filtra por group_name o protocol.",
+                "description": "Consulta la lista actual de conexiones sin revelar secretos. Incluye el contexto para IA guardado por el usuario. Filtra por group_name o protocol.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "group_name": ["type": "string"],
+                        "protocol": ["type": "string"],
+                    ],
+                ],
+            ],
+            [
+                "name": "refresh_connections",
+                "description": "Vuelve a consultar la base de datos local y devuelve la lista actualizada de conexiones, sin revelar secretos. Filtra por group_name o protocol.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
@@ -116,7 +152,7 @@ final class McpServer {
             ],
             [
                 "name": "get_connection",
-                "description": "Detalles de una conexión (host, usuario, puerto) sin el secreto. Busca por id o name.",
+                "description": "Detalles de una conexión (host, usuario, puerto y contexto para IA del usuario) sin el secreto. Busca por id o name.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
@@ -305,6 +341,31 @@ final class McpServer {
         let args = params["arguments"] as? [String: Any] ?? [:]
 
         switch name {
+        case "search_connections":
+            guard let query = argString(args, "query"), !query.isEmpty else {
+                fail(id, "search_connections requiere 'query' con palabras del cliente, grupo o entorno")
+                return
+            }
+            guard let candidates = store.listConnectionsForMCP() else {
+                connectionListUnavailable(id: id)
+                return
+            }
+            let protocols = argString(args, "protocol").map { Set([$0.lowercased()]) }
+            let requestedLimit = args["limit"] as? Int ?? 10
+            let matches = DbTunnel().searchConnections(
+                query: query,
+                protocols: protocols,
+                candidates: candidates,
+                limit: max(1, min(20, requestedLimit)))
+            let formatted = matches.map { match in
+                ["score": match.score, "connection": connectionForMCP(match.connection)] as [String: Any]
+            }
+            result(id, ["content": textContent(jsonString([
+                "query": query,
+                "count": matches.count,
+                "matches": formatted,
+            ]))])
+
         case "list_groups":
             let groups = store.listGroups().map { $0["name"] as? String ?? "" }
             result(id, ["content": textContent(jsonString(["groups": groups]))])
@@ -320,21 +381,30 @@ final class McpServer {
             result(id, ["content": textContent(jsonString(["keys": keys]))])
 
         case "list_connections":
-            let all = store.listConnections()
-            let groupFilter = args["group_name"] as? String
-            let protoFilter = args["protocol"] as? String
-            let filtered = all.filter { row in
-                (groupFilter == nil || (row["group_name"] as? String)?.caseInsensitiveCompare(groupFilter!) == .orderedSame)
-                && (protoFilter == nil || (row["protocol"] as? String)?.caseInsensitiveCompare(protoFilter!) == .orderedSame)
+            guard let connections = filteredConnections(args: args) else {
+                connectionListUnavailable(id: id)
+                return
             }
-            result(id, ["content": textContent(jsonString(["connections": filtered]))])
+            result(id, ["content": textContent(jsonString(["connections": connections]))])
+
+        case "refresh_connections":
+            guard let connections = filteredConnections(args: args) else {
+                connectionListUnavailable(id: id)
+                return
+            }
+            result(id, ["content": textContent(jsonString([
+                "refreshed": true,
+                "count": connections.count,
+                "connections": connections,
+            ]))])
 
         case "get_connection":
             guard let conn = lookup(args: args) else {
                 result(id, ["content": textContent(jsonString(["ok": false, "error": "Conexión no encontrada"]))])
                 return
             }
-            var info = conn
+
+            var info = connectionForMCP(conn)
             info.removeValue(forKey: "keychain_account")
             result(id, ["content": textContent(jsonString(info))])
 
@@ -357,12 +427,14 @@ final class McpServer {
                 return
             }
             AuthSession.shared.markSecretUsed(account: conn["keychain_account"] as? String ?? "")
-            switch promptPasswordDelivery(name: connName) {
+            switch onMain({ promptPasswordDelivery(name: connName) }) {
             case .cancel:
                 result(id, ["content": textContent(jsonString(["ok": false, "error": "Entrega cancelada por el usuario"]))])
             case .copy:
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(secret, forType: .string)
+                onMain {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(secret, forType: .string)
+                }
                 result(id, ["content": textContent(jsonString([
                     "ok": true, "name": connName, "copied": true,
                     "note": "Password copiado al portapapeles (no mostrado). Se borrará cuando copies otra cosa.",
@@ -403,6 +475,36 @@ final class McpServer {
         }
     }
 
+    private func filteredConnections(args: [String: Any]) -> [[String: Any]]? {
+        guard let all = store.listConnectionsForMCP() else { return nil }
+        let groupFilter = args["group_name"] as? String
+        let protoFilter = args["protocol"] as? String
+        return all.filter { row in
+            (groupFilter == nil || (row["group_name"] as? String)?.caseInsensitiveCompare(groupFilter!) == .orderedSame)
+            && (protoFilter == nil || (row["protocol"] as? String)?.caseInsensitiveCompare(protoFilter!) == .orderedSame)
+        }.map(connectionForMCP)
+    }
+
+    private func connectionForMCP(_ row: [String: Any]) -> [String: Any] {
+        var connection = row
+        if let context = store.detailsDict(from: row)["ai_context"],
+           !context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            connection["ai_context"] = context
+        }
+        return connection
+    }
+
+    private func connectionListUnavailable(id: Any) {
+        result(id, [
+            "isError": true,
+            "content": textContent(jsonString([
+                "ok": false,
+                "error": "No se pudo obtener la lista de conexiones del servicio local GDW Vault.",
+                "suggestion": "Abre GDW Vault y ejecuta “MCP: Reload Servers” en VS Code; después vuelve a intentar list_connections o refresh_connections.",
+            ])),
+        ])
+    }
+
     private func lookup(args: [String: Any]) -> [String: Any]? {
         if let id = args["id"] as? Int {
             return store.findConnection(id: id)
@@ -432,8 +534,7 @@ final class McpServer {
         name: String,
         context: String = "Un cliente (p. ej. el chat) ha pedido este password."
     ) -> PasswordDelivery {
-        // El handler del source corre en el hilo principal (queue: .main),
-        // así que NSAlert puede instanciarse aquí directamente.
+        // AppKit modals are presented on the main thread.
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.activate(ignoringOtherApps: true)
@@ -604,6 +705,9 @@ final class McpServer {
             if let header = argString(args, "header_name") ?? details["header_name"] { newDetails["header_name"] = header }
             if let param = argString(args, "query_param") ?? details["query_param"] { newDetails["query_param"] = param }
         }
+        if let context = details["ai_context"] {
+            newDetails["ai_context"] = context
+        }
         var keyId: Int?
         if ConnectionForm.keyProtocols.contains(proto) {
             let auth = argString(args, "auth") ?? details["auth"] ?? "password"
@@ -612,6 +716,9 @@ final class McpServer {
                 return
             }
             newDetails["auth"] = auth
+            if details["connection_access"] == "tunnel" {
+                newDetails["connection_access"] = "tunnel"
+            }
             if auth == "key" {
                 if let keyName = argString(args, "key_name") {
                     guard let key = store.listKeys().first(where: { ($0["name"] as? String)?.caseInsensitiveCompare(keyName) == .orderedSame }),
@@ -822,24 +929,28 @@ final class McpServer {
                     ]))])
                     return
                 }
-                switch promptPasswordDelivery(
+                switch onMain({ promptPasswordDelivery(
                     name: connName,
                     context: "El asistente pidió generar un comando con este password incluido."
-                ) {
+                ) }) {
                 case .cancel:
                     fail(id, "Generación del comando con password cancelada por el usuario")
                     return
                 case .copy:
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(secret, forType: .string)
+                    onMain {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(secret, forType: .string)
+                    }
                     sugerencia = "📋 Password copiado al portapapeles; el comando devuelto no lo incluye. Pégalo cuando la terminal lo solicite. Se borrará cuando copies otra cosa."
                 case .reveal:
                     command = withPass
                     sugerencia = "⚠️ El comando incluye el password en la respuesta MCP: puede quedar en el historial del chat y de la terminal."
                 }
             } else {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(secret, forType: .string)
+                onMain {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(secret, forType: .string)
+                }
                 sugerencia = "📋 Password copiado al portapapeles — pégalo cuando la terminal lo pida. Se borrará cuando copies otra cosa."
             }
         }
@@ -856,5 +967,10 @@ final class McpServer {
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               let string = String(data: data, encoding: .utf8) else { return "{}" }
         return string
+    }
+
+    private func onMain<T>(_ work: () -> T) -> T {
+        if Thread.isMainThread { return work() }
+        return DispatchQueue.main.sync(execute: work)
     }
 }

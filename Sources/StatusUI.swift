@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import UniformTypeIdentifiers
 
 final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -16,6 +17,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DiagnosticLogger.appLaunched()
         databaseService.start()
         MainThreadWatchdog.shared.start()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -60,6 +62,10 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         manage.target = self
         menu.addItem(manage)
 
+        let refresh = NSMenuItem(title: "Actualizar conexiones", action: #selector(refreshConnections), keyEquivalent: "")
+        refresh.target = self
+        menu.addItem(refresh)
+
         let count = store.listConnections().count
         let stats = NSMenuItem(title: count == 0 ? "Vault vacío — importa tus accesos" : "\(count) conexiones guardadas", action: nil, keyEquivalent: "")
         stats.isEnabled = false
@@ -96,8 +102,18 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let about = NSMenuItem(title: "Acerca de", action: #selector(showAbout), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
+        let restart = NSMenuItem(title: "Reiniciar GDW Vault", action: #selector(restartVault), keyEquivalent: "")
+        restart.target = self
+        menu.addItem(restart)
+        let diagnostics = NSMenuItem(title: "Abrir registro de diagnóstico…", action: #selector(openDiagnostics), keyEquivalent: "")
+        diagnostics.target = self
+        menu.addItem(diagnostics)
         let quit = NSMenuItem(title: "Salir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        DiagnosticLogger.appWillTerminate()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -175,8 +191,13 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var extras = ""
             let details = store.detailsDict(from: conn)
             let usesKeyAuth = details["auth"] == "key"
+            let usesExternalTunnel = details["connection_access"] == "tunnel"
+            let offersPasswordCopy = !usesKeyAuth
             let supportsSensitiveRead = ["ssh", "sftp"].contains(proto.lowercased())
             let sensitiveReadEnabled = SensitiveFilePolicy.isEnabled(in: details)
+            if let context = details["ai_context"], !context.isEmpty {
+                extras += "\nContexto para IA: \(context)"
+            }
             if let database = details["database"], !database.isEmpty {
                 extras += "\nBase de datos: \(database)"
             }
@@ -187,6 +208,8 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let keyName = (conn["key_id"] as? Int)
                     .flatMap { store.findKey(id: $0)?["name"] as? String } ?? "no disponible"
                 extras += "\nAutenticación: 🔑 llave «\(keyName)»"
+            } else if usesExternalTunnel {
+                extras += "\nAcceso: requiere túnel externo (indicativo; GDW Vault no lo inicia ni detecta)"
             }
             if supportsSensitiveRead {
                 extras += "\nLectura de archivos sensibles: \(sensitiveReadEnabled ? "permitida" : "bloqueada")"
@@ -201,12 +224,10 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Puerto: \(port)
             Usuario: \(user)\(extras)
             """
-            if usesKeyAuth {
-                alert.addButton(withTitle: "Copiar comando de conexión")
-            } else {
+            if offersPasswordCopy {
                 alert.addButton(withTitle: "Copiar password")
-                alert.addButton(withTitle: "Copiar comando de conexión")
             }
+            alert.addButton(withTitle: "Copiar comando de conexión")
             if supportsSensitiveRead {
                 alert.addButton(withTitle: sensitiveReadEnabled
                     ? "Desactivar lectura de archivos sensibles"
@@ -218,7 +239,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.alertStyle = .informational
 
             let response = alert.runModal()
-            let copyActionCount = usesKeyAuth ? 1 : 2
+            let copyActionCount = offersPasswordCopy ? 2 : 1
             let firstButtonResponse = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             let permissionResponse = NSApplication.ModalResponse(
                 rawValue: firstButtonResponse + copyActionCount)
@@ -240,13 +261,13 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 rawValue: firstButtonResponse + copyActionCount + (supportsSensitiveRead ? 2 : 1))
             switch response {
             case .alertFirstButtonReturn:
-                if usesKeyAuth {
-                    copyConnectionCommand(connection: conn)
-                } else {
+                if offersPasswordCopy {
                     copyPassword(connection: conn)
+                } else {
+                    copyConnectionCommand(connection: conn)
                 }
                 return
-            case .alertSecondButtonReturn where !usesKeyAuth:
+            case .alertSecondButtonReturn where offersPasswordCopy:
                 copyConnectionCommand(connection: conn)
                 return
             case let selected where selected == editResponse:
@@ -276,6 +297,48 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // de la barra de estado corrompe el estado de animación de AppKit.
         DispatchQueue.main.async {
             ConnectionManager.shared.show()
+        }
+    }
+
+    @objc private func refreshConnections() {
+        rebuild()
+        ConnectionManager.shared.refreshIfVisible()
+    }
+
+    @objc private func restartVault() {
+        let service = "gui/\(getuid())/mx.gdw.vault"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["kickstart", "-k", service]
+        let errorPipe = Pipe()
+        process.standardError = errorPipe
+        do {
+            try process.run()
+            DispatchQueue.global(qos: .userInitiated).async {
+                process.waitUntilExit()
+                guard process.terminationStatus != 0 else { return }
+                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+                let detail = String(data: errorData, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    self.infoAlert(
+                        "No se pudo reiniciar GDW Vault",
+                        detail?.isEmpty == false
+                            ? detail!
+                            : "Comprueba que el servicio mx.gdw.vault esté instalado y activo.",
+                        warning: true)
+                }
+            }
+        } catch {
+            infoAlert("No se pudo iniciar el reinicio", error.localizedDescription, warning: true)
+        }
+    }
+
+    @objc private func openDiagnostics() {
+        do {
+            try DiagnosticLogger.openLog()
+        } catch {
+            infoAlert("No se pudo abrir el registro", error.localizedDescription, warning: true)
         }
     }
 
