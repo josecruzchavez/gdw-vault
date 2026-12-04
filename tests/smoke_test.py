@@ -31,7 +31,7 @@ APP = os.environ.get("GDW_VAULT_BIN") or os.path.join(PROJECT_DIR, "gdw-vault")
 DB = os.path.expanduser("~/Library/Application Support/GDWVault/vault.db")
 
 EXPECTED_TOOLS = [
-    "search_connections", "list_groups", "list_connections",
+    "start_permissive_session", "search_connections", "list_groups", "list_connections",
     "refresh_connections", "get_connection",
     "get_connection_password", "create_connection", "update_connection",
     "delete_connection", "list_keys", "db_query", "ssh_exec", "ssh_native_exec",
@@ -278,6 +278,18 @@ def run_unattended(s):
     missing = [t for t in EXPECTED_TOOLS if t not in tools]
     s.check(f"tools/list: {len(EXPECTED_TOOLS)} herramientas presentes", not missing,
             f"faltan: {missing}")
+    permissive_tool = next(
+        (tool for tool in (resp or {}).get("result", {}).get("tools", [])
+         if tool.get("name") == "start_permissive_session"),
+        {})
+    duration_schema = (permissive_tool.get("inputSchema", {})
+                       .get("properties", {}).get("duration_minutes", {}))
+    s.check("start_permissive_session: duration 1-60 min, default 15",
+            duration_schema.get("type") == "integer"
+            and duration_schema.get("minimum") == 1
+            and duration_schema.get("maximum") == 60
+            and duration_schema.get("default") == 15,
+            str(duration_schema))
 
     # 3. list_groups
     r = s.tool_result("list_groups", {})

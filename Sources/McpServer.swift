@@ -111,6 +111,24 @@ final class McpServer {
     private func toolsManifest() -> [[String: Any]] {
         [
             [
+                "name": "start_permissive_session",
+                "description": "Inicia manualmente, tras un único Touch ID, una autorización temporal de 15 minutos por defecto y hasta 60 minutos para una o ambas conexiones. duration_minutes acepta de 1 a 60. Invócala solo cuando el usuario solicite explícitamente iniciar la sesión. Pasa ssh_name para ssh_edit, database_name para database_edit, o ambos. Cubre solo escrituras moderadas con la conexión en modo 'edición' o 'unsafe'; no habilita ejecución nativa, acciones destructivas ni lectura de secretos. Cada operación sigue requiriendo confirm=true y la respuesta MCP registra cuándo se omitió Touch ID. La sesión vive solo en este proceso MCP.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "ssh_name": ["type": "string", "description": "Nombre exacto de la conexión SSH/SFTP en modo edición o unsafe"],
+                        "database_name": ["type": "string", "description": "Nombre exacto de la conexión MySQL/PostgreSQL en modo edición o unsafe"],
+                        "duration_minutes": [
+                            "type": "integer",
+                            "description": "Duración de la sesión en minutos (opcional; de 1 a 60, por defecto 15)",
+                            "minimum": AuthSession.minimumPermissiveSessionDurationMinutes,
+                            "maximum": AuthSession.maximumPermissiveSessionDurationMinutes,
+                            "default": AuthSession.defaultPermissiveSessionDurationMinutes,
+                        ],
+                    ],
+                ],
+            ],
+            [
                 "name": "search_connections",
                 "description": "Busca conexiones por palabras aproximadas o relacionadas en nombre, grupo, protocolo, host, usuario, contexto para IA y detalles (por ejemplo prod/producción, dev/desarrollo, test/pruebas). Devuelve candidatos ordenados; si hay varios, elige con el usuario antes de ejecutar acciones.",
                 "inputSchema": [
@@ -239,7 +257,7 @@ final class McpServer {
             ],
             [
                 "name": "db_query",
-                "description": "Ejecuta SQL en una base de datos MySQL o PostgreSQL del vault. Solo requiere 'db_name' (coincidencia parcial, p.ej. 'cymisa'): si el host es local abre túnel SSH por una conexión ssh/sftp del mismo grupo; sin ssh en el grupo conecta directo. POLÍTICA POR CONEXIÓN (campo 'Modo SQL'): lectura (default) solo SELECT/SHOW; info bloquea escritura y muestra el comando de consola; edicion permite INSERT/UPDATE con confirm=true pero bloquea DELETE/DROP/TRUNCATE/ALTER; unsafe permite todo con confirm=true. TOUCH ID: lectura = ventana de gracia de 15 min; cualquier escritura = SIEMPRE Touch ID fresco. Opcional: 'ssh_name' para forzar el puente, 'database' para el esquema.",
+                "description": "Ejecuta SQL en una base de datos MySQL o PostgreSQL del vault. Solo requiere 'db_name' (coincidencia parcial, p.ej. 'cymisa'): si el host es local abre túnel SSH por una conexión ssh/sftp del mismo grupo; sin ssh en el grupo conecta directo. POLÍTICA POR CONEXIÓN: lectura solo SELECT/SHOW; info bloquea escritura; edicion permite INSERT/UPDATE con confirm=true y bloquea DELETE/DROP/TRUNCATE/ALTER; unsafe permite todo con confirm=true. INSERT/UPDATE pueden omitir Touch ID con una sesión permisible explícita para esta conexión, tanto en edición como unsafe. SQL destructivo siempre pide Touch ID fresco. Opcional: 'ssh_name' para forzar el puente, 'database' para el esquema.",
                 "inputSchema": [
                     "type": "object",
                     "required": ["db_name", "sql"],
@@ -248,20 +266,20 @@ final class McpServer {
                         "sql": ["type": "string", "description": "Sentencias SQL separadas por ';'"],
                         "ssh_name": ["type": "string", "description": "Opcional: conexión ssh/sftp para el túnel; si se omite se elige del mismo grupo"],
                         "database": ["type": "string", "description": "Esquema; si se omite usa el 'database' de la conexión mysql"],
-                        "confirm": ["type": "boolean", "description": "Solo modo unsafe: confirma explícitamente ejecutar SQL destructivo (además pide Touch ID)"],
+                        "confirm": ["type": "boolean", "description": "Requerido para cualquier escritura. INSERT/UPDATE pueden usar sesión permisible en edición o unsafe; SQL destructivo en unsafe sigue requiriendo Touch ID fresco."],
                     ],
                 ],
             ],
             [
                 "name": "ssh_exec",
-                "description": "Ejecuta por SSH comandos de una allowlist acotada de lectura o cambios conocidos. Programas no reconocidos e intérpretes se consideran ejecución nativa y requieren modo unsafe + Touch ID fresco; el motivo de Touch ID informa que el proceso conserva los permisos de la cuenta SSH. No es un sandbox. Los nombres de archivos sensibles solo detectan referencias explícitas. Opcional: timeout (5-300, default 60).",
+                "description": "Ejecuta por SSH comandos de una allowlist acotada de lectura o cambios conocidos. Cambios moderados en modo edición o unsafe requieren confirm=true y Touch ID, salvo que exista una sesión permisible explícita para esta conexión. Comandos destructivos y programas no reconocidos/intérpretes siempre requieren Touch ID fresco; no es un sandbox. Opcional: timeout (5-300, default 60).",
                 "inputSchema": [
                     "type": "object",
                     "required": ["ssh_name", "command"],
                     "properties": [
                         "ssh_name": ["type": "string", "description": "Nombre de la conexión ssh/sftp (coincidencia parcial aceptada)"],
                         "command": ["type": "string", "description": "Comando a ejecutar en el servidor remoto"],
-                        "confirm": ["type": "boolean", "description": "Confirma cambios y lecturas explícitas de archivos sensibles; no se requiere para ejecución nativa en modo unsafe"],
+                        "confirm": ["type": "boolean", "description": "Confirma los cambios moderados y lecturas explícitas de archivos sensibles; la sesión permisible solo omite Touch ID para cambios moderados en edición o unsafe."],
                         "timeout": ["type": "integer", "description": "Segundos de espera máximo (5-300, default 60)"],
                     ],
                 ],
@@ -334,6 +352,7 @@ final class McpServer {
     }
 
     private func handleCall(id: Any, params: [String: Any]) {
+        AuthSession.shared.beginToolCall()
         guard let name = params["name"] as? String else {
             error(id, code: -32602, message: "Falta 'name' en tools/call")
             return
@@ -341,6 +360,9 @@ final class McpServer {
         let args = params["arguments"] as? [String: Any] ?? [:]
 
         switch name {
+        case "start_permissive_session":
+            startPermissiveSession(id: id, args: args)
+
         case "search_connections":
             guard let query = argString(args, "query"), !query.isEmpty else {
                 fail(id, "search_connections requiere 'query' con palabras del cliente, grupo o entorno")
@@ -473,6 +495,70 @@ final class McpServer {
         default:
             result(id, ["content": textContent(jsonString(["ok": false, "error": "Tool desconocida: \(name)"]))])
         }
+    }
+
+    private func startPermissiveSession(id: Any, args: [String: Any]) {
+        let durationMinutes: Int
+        if let rawDuration = args["duration_minutes"] {
+            guard let requestedDuration = rawDuration as? Int,
+                  (AuthSession.minimumPermissiveSessionDurationMinutes...AuthSession.maximumPermissiveSessionDurationMinutes)
+                    .contains(requestedDuration) else {
+                fail(id, "'duration_minutes' debe ser un entero entre 1 y 60")
+                return
+            }
+            durationMinutes = requestedDuration
+        } else {
+            durationMinutes = AuthSession.defaultPermissiveSessionDurationMinutes
+        }
+
+        let sshName = argString(args, "ssh_name")
+        let databaseName = argString(args, "database_name")
+        guard sshName != nil || databaseName != nil else {
+            fail(id, "Indica 'ssh_name', 'database_name' o ambos para iniciar la sesión permisible")
+            return
+        }
+
+        var grants: [PermissiveSessionGrant] = []
+        for request in [
+            (name: sshName, scope: PermissiveSessionScope.sshEdit, protocols: Set(["ssh", "sftp"])),
+            (name: databaseName, scope: PermissiveSessionScope.databaseEdit, protocols: Set(["mysql", "postgres"])),
+        ] {
+            guard let name = request.name else { continue }
+            let matches = store.listConnections().filter {
+                request.protocols.contains(($0["protocol"] as? String ?? "").lowercased())
+                    && ($0["name"] as? String)?.caseInsensitiveCompare(name) == .orderedSame
+            }
+            guard matches.count == 1, let connectionId = matches.first?["id"] as? Int,
+                  let connection = store.findConnection(id: connectionId),
+                  let account = connection["keychain_account"] as? String else {
+                fail(id, "La conexión «\(name)» debe existir y tener un nombre único dentro de su protocolo")
+                return
+            }
+
+            let mode = (store.detailsDict(from: connection)["mode"] ?? "lectura").lowercased()
+            guard mode == "edicion" || mode == "unsafe" else {
+                fail(id, "La conexión «\(name)» debe estar configurada en modo «edición» o «unsafe»")
+                return
+            }
+            grants.append(PermissiveSessionGrant(
+                account: account,
+                connectionName: connection["name"] as? String ?? name,
+                scope: request.scope))
+        }
+
+        let grantSummary = grants.map { "\($0.scope.rawValue) en «\($0.connectionName)»" }.joined(separator: " y ")
+        let granted = AuthSession.shared.startPermissiveSession(
+            grants: grants,
+            durationMinutes: durationMinutes,
+            reason: "GDW Vault: iniciar sesión permisible de \(durationMinutes) minutos para \(grantSummary). Solo escrituras moderadas y con confirm=true.")
+        guard granted else {
+            fail(id, "No se pudo iniciar la sesión permisible: Touch ID o contraseña rechazados")
+            return
+        }
+        result(id, ["content": textContent(jsonString([
+            "ok": true,
+            "message": "Sesión permisible iniciada manualmente por \(durationMinutes) minutos para \(grantSummary). Touch ID se omitirá solo para esos permisos; cada cambio aún requiere confirm=true. Acciones destructivas, ejecución nativa y lectura de secretos siguen protegidas.",
+        ]))])
     }
 
     private func filteredConnections(args: [String: Any]) -> [[String: Any]]? {

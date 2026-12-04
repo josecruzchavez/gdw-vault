@@ -8,7 +8,6 @@ final class ConnectionManager: NSObject, NSTableViewDataSource, NSTableViewDeleg
     private var window: NSWindow!
     private var tableView: NSTableView!
     private var searchField: NSSearchField!
-    private var refreshButton: NSButton!
     private var newButton: NSButton!
     private var editButton: NSButton!
     private var deleteButton: NSButton!
@@ -29,11 +28,6 @@ final class ConnectionManager: NSObject, NSTableViewDataSource, NSTableViewDeleg
         reload()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func refreshIfVisible() {
-        guard window?.isVisible == true else { return }
-        reload()
     }
 
     // MARK: - Construcción de la ventana
@@ -84,8 +78,6 @@ final class ConnectionManager: NSObject, NSTableViewDataSource, NSTableViewDeleg
         scroll.translatesAutoresizingMaskIntoConstraints = false
         tableView.sizeLastColumnToFit()
 
-        refreshButton = NSButton(title: "Actualizar", target: self, action: #selector(refreshConnections))
-        refreshButton.bezelStyle = .rounded
         newButton = NSButton(title: "Nueva conexión…", target: self, action: #selector(newConnection))
         newButton.bezelStyle = .rounded
         newButton.keyEquivalent = "n"
@@ -93,13 +85,20 @@ final class ConnectionManager: NSObject, NSTableViewDataSource, NSTableViewDeleg
         editButton.bezelStyle = .rounded
         deleteButton = NSButton(title: "Eliminar", target: self, action: #selector(deleteSelected))
         deleteButton.bezelStyle = .rounded
+        let groupsButton = NSButton(title: "Grupos…", target: self, action: #selector(openGroups))
+        groupsButton.bezelStyle = .rounded
         keysButton = NSButton(title: "Llaves de acceso…", target: self, action: #selector(openKeys))
         keysButton.bezelStyle = .rounded
+        let sectionSeparator = NSView()
+        sectionSeparator.wantsLayer = true
+        sectionSeparator.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        sectionSeparator.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        sectionSeparator.heightAnchor.constraint(equalToConstant: 20).isActive = true
         let close = NSButton(title: "Cerrar", target: self, action: #selector(closeWindow))
         close.bezelStyle = .rounded
         close.keyEquivalent = "\u{1b}"
 
-        let buttons = NSStackView(views: [refreshButton, newButton, editButton, deleteButton, keysButton, NSView(), close])
+        let buttons = NSStackView(views: [newButton, editButton, deleteButton, sectionSeparator, groupsButton, keysButton, NSView(), close])
         buttons.translatesAutoresizingMaskIntoConstraints = false
         buttons.spacing = 10
         buttons.distribution = .fill
@@ -180,8 +179,6 @@ final class ConnectionManager: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     // MARK: - Acciones
 
-    @objc private func refreshConnections() { reload() }
-
     @objc private func searchChanged() { reload() }
 
     @objc private func newConnection() {
@@ -190,6 +187,10 @@ final class ConnectionManager: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     @objc private func openKeys() {
         KeysManager.shared.show()
+    }
+
+    @objc private func openGroups() {
+        GroupManager.shared.show { [weak self] in self?.reload() }
     }
 
     @objc private func editSelected() {

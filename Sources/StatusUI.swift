@@ -3,6 +3,7 @@ import Darwin
 import UniformTypeIdentifiers
 
 final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private static let showRequestNotification = "mx.gdw.vault.show-status-item"
     private var item: NSStatusItem!
     private var menu: NSMenu!
     private let databaseService = DatabaseService()
@@ -20,6 +21,39 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DiagnosticLogger.appLaunched()
         databaseService.start()
         MainThreadWatchdog.shared.start()
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleShowRequest(_:)),
+            name: Notification.Name(Self.showRequestNotification),
+            object: nil
+        )
+        createStatusItem()
+        ReleaseChecker.shared.start { [weak self] update in
+            self?.item.button?.toolTip = update.map {
+                "GDW Vault — versión \($0.version) disponible"
+            } ?? "GDW Vault (nativo)"
+        }
+    }
+
+    static func requestExistingInstanceToShow() {
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(showRequestNotification),
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+    }
+
+    @objc private func handleShowRequest(_ notification: Notification) {
+        guard item != nil else {
+            createStatusItem()
+            return
+        }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        item.button?.performClick(nil)
+    }
+
+    private func createStatusItem() {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu = NSMenu()
         menu.delegate = self
@@ -30,11 +64,6 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.toolTip = "GDW Vault (nativo)"
 
         rebuild()
-        ReleaseChecker.shared.start { [weak self] update in
-            self?.item.button?.toolTip = update.map {
-                "GDW Vault — versión \($0.version) disponible"
-            } ?? "GDW Vault (nativo)"
-        }
     }
 
     /// Icono de la barra de menús: template image (negro + alfa); macOS la pinta
@@ -58,17 +87,23 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(header)
         menu.addItem(.separator())
 
-        let importItem = NSMenuItem(title: "Importar de FileZilla (.xml)…", action: #selector(chooseImportFile), keyEquivalent: "i")
-        importItem.target = self
-        menu.addItem(importItem)
-
         let manage = NSMenuItem(title: "Administrar conexiones…", action: #selector(openManager), keyEquivalent: "")
         manage.target = self
         menu.addItem(manage)
 
-        let refresh = NSMenuItem(title: "Actualizar conexiones", action: #selector(refreshConnections), keyEquivalent: "")
-        refresh.target = self
-        menu.addItem(refresh)
+        let importMenuItem = NSMenuItem(title: "Importar", action: nil, keyEquivalent: "")
+        let importSubmenu = NSMenu()
+        let fileZillaItem = NSMenuItem(title: "Desde FileZilla…", action: #selector(chooseFileZillaImport), keyEquivalent: "i")
+        fileZillaItem.target = self
+        importSubmenu.addItem(fileZillaItem)
+        let openSSHItem = NSMenuItem(title: "Desde OpenSSH…", action: #selector(chooseOpenSSHImport), keyEquivalent: "")
+        openSSHItem.target = self
+        importSubmenu.addItem(openSSHItem)
+        let winSCPItem = NSMenuItem(title: "Desde WinSCP…", action: #selector(chooseWinSCPImport), keyEquivalent: "")
+        winSCPItem.target = self
+        importSubmenu.addItem(winSCPItem)
+        importMenuItem.submenu = importSubmenu
+        menu.addItem(importMenuItem)
 
         let count = store.listConnections().count
         let stats = NSMenuItem(title: count == 0 ? "Vault vacío — importa tus accesos" : "\(count) conexiones guardadas", action: nil, keyEquivalent: "")
@@ -100,6 +135,18 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+        let about = NSMenuItem(title: "Acerca de", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        menu.addItem(about)
+        let usage = NSMenuItem(title: "Seguridad y uso…", action: #selector(showUsageNotice), keyEquivalent: "")
+        usage.target = self
+        menu.addItem(usage)
+        let checkUpdates = NSMenuItem(
+            title: "Buscar actualizaciones…",
+            action: #selector(checkForUpdates),
+            keyEquivalent: "")
+        checkUpdates.target = self
+        menu.addItem(checkUpdates)
         if let update = ReleaseChecker.shared.availableUpdate {
             let updateItem = NSMenuItem(
                 title: "Nueva versión \(update.version) disponible",
@@ -109,21 +156,6 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateItem.representedObject = update.url
             menu.addItem(updateItem)
         }
-        let checkUpdates = NSMenuItem(
-            title: "Buscar actualizaciones…",
-            action: #selector(checkForUpdates),
-            keyEquivalent: "")
-        checkUpdates.target = self
-        menu.addItem(checkUpdates)
-        let usage = NSMenuItem(title: "Seguridad y uso…", action: #selector(showUsageNotice), keyEquivalent: "")
-        usage.target = self
-        menu.addItem(usage)
-        let about = NSMenuItem(title: "Acerca de", action: #selector(showAbout), keyEquivalent: "")
-        about.target = self
-        menu.addItem(about)
-        let restart = NSMenuItem(title: "Reiniciar GDW Vault", action: #selector(restartVault), keyEquivalent: "")
-        restart.target = self
-        menu.addItem(restart)
         let diagnostics = NSMenuItem(title: "Abrir registro de diagnóstico…", action: #selector(openDiagnostics), keyEquivalent: "")
         diagnostics.target = self
         menu.addItem(diagnostics)
@@ -190,7 +222,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func chooseImportFile() {
+    @objc private func chooseFileZillaImport() {
         let panel = NSOpenPanel()
         panel.title = "Selecciona el sites.xml de FileZilla"
         panel.allowedContentTypes = [UTType.xml]
@@ -198,6 +230,43 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.begin { [weak self] response in
             guard response == .OK, let path = panel.url?.path else { return }
             self?.runImport(path: path, showAlert: true)
+        }
+    }
+
+    @objc private func chooseOpenSSHImport() {
+        let panel = NSOpenPanel()
+        panel.title = "Selecciona el archivo de configuración OpenSSH"
+        panel.canChooseDirectories = false
+        panel.begin { [weak self] response in
+            guard response == .OK, let path = panel.url?.path else { return }
+            self?.runOpenSSHImport(path: path)
+        }
+    }
+
+    @objc private func chooseWinSCPImport() {
+        let panel = NSOpenPanel()
+        panel.title = "Selecciona el archivo INI exportado por WinSCP"
+        panel.allowedContentTypes = [UTType(filenameExtension: "ini") ?? .plainText]
+        panel.canChooseDirectories = false
+        panel.begin { [weak self] response in
+            guard response == .OK, let path = panel.url?.path else { return }
+            self?.runWinSCPImport(path: path)
+        }
+    }
+
+    private func runOpenSSHImport(path: String) {
+        do {
+            showImportSummary(try OpenSSHConfigImporter().importFile(at: path))
+        } catch {
+            showImportError(error)
+        }
+    }
+
+    private func runWinSCPImport(path: String) {
+        do {
+            showImportSummary(try WinSCPImporter().importFile(at: path))
+        } catch {
+            showImportError(error)
         }
     }
 
@@ -209,8 +278,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return summary
         } catch {
             if showAlert {
-                let alert = NSAlert(error: error)
-                alert.runModal()
+                showImportError(error)
             } else {
                 FileHandle.standardError.write(Data("Import error: \(error.localizedDescription)\n".utf8))
             }
@@ -218,14 +286,18 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showImportSummary(_ summary: FileZillaImporter.Summary) {
+    private func showImportError(_ error: Error) {
+        let alert = NSAlert(error: error)
+        alert.runModal()
+    }
+
+    private func showImportSummary(_ summary: ConnectionImportSummary) {
         let alert = NSAlert()
         alert.messageText = "Importación completada"
         alert.informativeText = """
         Grupos: \(summary.groups)
         Conexiones importadas: \(summary.connections)
         Omitidas: \(summary.skipped)
-        Los secretos quedaron en el Keychain de macOS.
         """
         alert.alertStyle = .informational
         alert.runModal()
@@ -355,40 +427,6 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // de la barra de estado corrompe el estado de animación de AppKit.
         DispatchQueue.main.async {
             ConnectionManager.shared.show()
-        }
-    }
-
-    @objc private func refreshConnections() {
-        rebuild()
-        ConnectionManager.shared.refreshIfVisible()
-    }
-
-    @objc private func restartVault() {
-        let service = "gui/\(getuid())/mx.gdw.vault"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["kickstart", "-k", service]
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        do {
-            try process.run()
-            DispatchQueue.global(qos: .userInitiated).async {
-                process.waitUntilExit()
-                guard process.terminationStatus != 0 else { return }
-                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                let detail = String(data: errorData, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                DispatchQueue.main.async {
-                    self.infoAlert(
-                        "No se pudo reiniciar GDW Vault",
-                        detail?.isEmpty == false
-                            ? detail!
-                            : "Comprueba que el servicio mx.gdw.vault esté instalado y activo.",
-                        warning: true)
-                }
-            }
-        } catch {
-            infoAlert("No se pudo iniciar el reinicio", error.localizedDescription, warning: true)
         }
     }
 

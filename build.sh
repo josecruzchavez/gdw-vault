@@ -53,6 +53,42 @@ else
 fi
 echo "==> Arquitecturas: ${ARCHS[*]}"
 
+MCP_APP_NAME="GDW Vault MCP"
+MCP_BUNDLE_ID="mx.gdw.vault.mcp"
+MCP_APP_DIR="$APP_DIR/Contents/Helpers/$MCP_APP_NAME.app"
+MCP_MACOS_DIR="$MCP_APP_DIR/Contents/MacOS"
+mkdir -p "$MCP_MACOS_DIR"
+cp "$MACOS_DIR/$APP_NAME" "$MCP_MACOS_DIR/$MCP_APP_NAME"
+chmod 755 "$MCP_MACOS_DIR/$MCP_APP_NAME"
+
+echo "==> Generando bundle auxiliar MCP…"
+cat > "$MCP_APP_DIR/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>$MCP_APP_NAME</string>
+    <key>CFBundleDisplayName</key>
+    <string>$MCP_APP_NAME</string>
+    <key>CFBundleIdentifier</key>
+    <string>$MCP_BUNDLE_ID</string>
+    <key>CFBundleVersion</key>
+    <string>$APP_VERSION</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$APP_VERSION</string>
+    <key>CFBundleExecutable</key>
+    <string>$MCP_APP_NAME</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSBackgroundOnly</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+
 echo "==> Generando iconos demo (icns)…"
 ICONSET_DIR="$BUILD_DIR/app.iconset"
 rm -rf "$ICONSET_DIR"

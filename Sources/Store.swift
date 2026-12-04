@@ -293,8 +293,29 @@ final class Store {
     }
 
     @discardableResult
+    func renameGroup(id: Int, name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        let ok = run("UPDATE groups SET name=? WHERE id=?", [name, id])
+        if ok { notifyChange() }
+        return ok
+    }
+
+    @discardableResult
     func deleteGroup(id: Int) -> Bool {
         let ok = run("DELETE FROM groups WHERE id=?", [id])
+        if ok { notifyChange() }
+        return ok
+    }
+
+    @discardableResult
+    func moveConnectionsAndDeleteGroup(id: Int, destinationId: Int) -> Bool {
+        guard id != destinationId else { return false }
+        let ok = runTransaction([
+            DatabaseStatement(sql: "UPDATE connections SET group_id=?, updated_at=datetime('now') WHERE group_id=?",
+                              params: [destinationId, id]),
+            DatabaseStatement(sql: "DELETE FROM groups WHERE id=?", params: [id])
+        ])
         if ok { notifyChange() }
         return ok
     }

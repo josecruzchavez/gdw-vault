@@ -127,7 +127,7 @@ struct VaultMain {
 
         // Modo GUI por defecto: barra de estado
         guard StatusInstanceLock.acquire() else {
-            NSLog("GDW Vault ya tiene una instancia de barra de estado activa")
+            StatusUI.requestExistingInstanceToShow()
             return
         }
         guard UsageNotice.requireAcceptance() else { return }

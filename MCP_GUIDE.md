@@ -81,16 +81,22 @@ Si prefieres configurarlo manualmente para un solo workspace, crea o edita
   "servers": {
     "gdw-vault": {
       "type": "stdio",
-      "command": "/Applications/GDW Vault.app/Contents/MacOS/GDW Vault",
+      "command": "/Applications/GDW Vault.app/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP",
       "args": ["--mcp"]
     }
   }
 }
 ```
 
+El servidor MCP se ejecuta desde un bundle auxiliar con identidad propia. Así,
+abrir la app gráfica desde Aplicaciones no se redirige al proceso MCP que ya
+está en segundo plano.
+
 Guarda el archivo y ejecuta **MCP: Reload Servers** desde la paleta de comandos
-de VS Code. Comprueba la conexión pidiendo al asistente que liste los grupos o
-conexiones disponibles; esas herramientas no devuelven passwords.
+de VS Code, también después de actualizar GDW Vault. Esto termina el proceso
+MCP de la versión anterior y hace que el cliente inicie el helper nuevo.
+Comprueba la conexión pidiendo al asistente que liste los grupos o conexiones
+disponibles; esas herramientas no devuelven passwords.
 
 La configuración `.vscode/mcp.json` es específica de VS Code y se conserva por
 compatibilidad. Para otros clientes MCP, registra el servidor como **stdio**
@@ -282,6 +288,27 @@ Para consultar un artículo concreto, cambia `path` por
 `/api/index.php/v1/content/articles/123` y sustituye `123` por su ID.
 
 ## 5. Permisos y solución de problemas
+
+### Sesión permisible para escrituras moderadas
+
+El usuario puede iniciarla manualmente con `start_permissive_session`, pasando
+`ssh_name`, `database_name` o ambos. Si se pasan ambos, una sola huella activa
+los dos permisos durante 15 minutos por defecto, cada uno vinculado a su
+conexión. El parámetro opcional `duration_minutes` acepta de 1 a 60 minutos:
+
+- `ssh_edit`: comandos SSH de cambio conocidos, con la conexión en modo
+  **edición** o **unsafe**.
+- `database_edit`: SQL `INSERT`/`UPDATE`, con la conexión en modo **edición**.
+  También puede usarse en **unsafe** para `INSERT`/`UPDATE`; SQL destructivo
+  sigue pidiendo Touch ID fresco.
+
+La creación solicita Touch ID una sola vez; la duración predeterminada es de
+15 minutos y el máximo, de una hora. Cada operación todavía debe incluir
+`confirm: true`; su respuesta MCP indica si se omitió la huella por la sesión.
+No cubre acciones destructivas, ejecución nativa, secretos ni otros protocolos.
+La autorización se mantiene solo en el proceso MCP que la creó; al reiniciar
+ese cliente hay que iniciarla de nuevo. El aviso de vencimiento aparece al
+solicitar la siguiente operación protegida.
 
 - **MCP no aparece en VS Code:** confirma que la ruta de `command` existe,
   abre GDW Vault y ejecuta **MCP: Reload Servers**.

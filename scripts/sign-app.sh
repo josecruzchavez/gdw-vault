@@ -17,10 +17,19 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
     fi
 fi
 
+MCP_HELPER_APP="$APP_PATH/Contents/Helpers/GDW Vault MCP.app"
+if [[ ! -d "$MCP_HELPER_APP" ]]; then
+    echo "✕ No existe el bundle auxiliar MCP: $MCP_HELPER_APP" >&2
+    exit 1
+fi
+
 if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$MCP_HELPER_APP"
     codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_PATH"
 else
+    codesign --force --sign "$SIGN_IDENTITY" "$MCP_HELPER_APP"
     codesign --force --sign "$SIGN_IDENTITY" "$APP_PATH"
 fi
 
+codesign --verify --strict "$MCP_HELPER_APP"
 codesign --verify --strict "$APP_PATH"

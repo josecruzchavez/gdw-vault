@@ -1,7 +1,28 @@
 # Historial de cambios
 
-## 1.7.1 — 2026-12-03
+## 1.7.1 — 2026-12-04
 
+- Separa el servidor MCP de la app gráfica en un bundle auxiliar con identidad
+  propia. Si se abre otra instancia gráfica, solicita mostrar el icono de la
+  instancia existente en la barra de menús, sin confundirla con el proceso MCP.
+- Añade `start_permissive_session`: tras Touch ID, permite durante 15 minutos
+  por defecto (configurable de 1 a 60) escrituras moderadas en las conexiones
+  SSH y/o de base de datos seleccionadas. Cada operación aún requiere
+  `confirm=true`; acciones destructivas, ejecución nativa y lectura de secretos
+  siguen requiriendo Touch ID fresco. La respuesta MCP deja constancia cuando
+  se omite Touch ID y cuando la sesión vence; la sesión vive solo en ese proceso
+  MCP.
+- Añade administración de grupos: crear, renombrar y eliminar grupos; al
+  eliminar uno con conexiones, permite moverlas a otro grupo.
+- Reordena el menú de la barra de estado: **Importar** queda debajo de
+  **Administrar conexiones…** y las opciones finales quedan como Acerca de,
+  Seguridad y uso, Buscar actualizaciones, diagnóstico y Salir. Quita la opción
+  de reiniciar y la actualización manual de la interfaz; `refresh_connections`
+  sigue disponible mediante MCP.
+- Añade importación desde OpenSSH y archivos INI de WinSCP junto con FileZilla.
+  Las claves privadas no se copian al vault y las contraseñas cifradas de
+  WinSCP no se importan; OpenSSH procesa bloques `Host` explícitos, sin
+  `Match`, `Include` ni patrones comodín.
 - Añade comprobación de versiones de GitHub Releases al iniciar y como máximo
   cada 72 horas, con aviso discreto en el menú y búsqueda manual. No descarga
   ni instala actualizaciones automáticamente.

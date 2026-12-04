@@ -4,12 +4,7 @@ import Foundation
 /// Estructura: FileZilla3 > Servers > (Folder*)* > Server
 /// Las carpetas anidadas se aplanan como grupos "Padre / Hijo".
 final class FileZillaImporter {
-    struct Summary {
-        var groups = 0
-        var connections = 0
-        var skipped = 0
-        var errors: [String] = []
-    }
+    typealias Summary = ConnectionImportSummary
 
     private let store = Store.shared
 

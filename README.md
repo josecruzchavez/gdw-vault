@@ -44,7 +44,7 @@ necesarias a ese destino.
 - [Integración MCP](#integración-mcp)
 - [Aviso de uso y seguridad](#aviso-de-uso-y-seguridad)
 - [Seguridad y datos](#seguridad-y-datos)
-- [Importar desde FileZilla](#importar-desde-filezilla)
+- [Importar conexiones](#importar-conexiones)
 - [Ubicación de los datos](#dónde-se-guardan-los-datos)
 - [Arquitectura y recuperación](#arquitectura-y-recuperación)
 - [Comparativa con herramientas similares](#comparativa-con-herramientas-similares)
@@ -78,7 +78,7 @@ según el modo de cada conexión.
   secretos a CLIs locales.
 - **Controles por conexión:** modos Lectura, Info, Edición y Unsafe; confirmación
   y Touch ID/contraseña de sesión para operaciones protegidas.
-- **Importación:** FileZilla `sites.xml`, incluidas sus carpetas y credenciales.
+- **Importación:** FileZilla `sites.xml`, OpenSSH config y WinSCP INI.
 - **CLI:** listar, importar, eliminar o ejecutar un proceso local con un secreto
   inyectado sin ponerlo en los argumentos.
 
@@ -158,20 +158,29 @@ misma configuración.
 
 #### Configurar el CLI después de instalar el `.dmg` o `.zip`
 
-La app debe estar en `/Applications/GDW Vault.app`. Si todavía no existe
-`/usr/local/bin/gdw-vault`, ejecuta:
+La app debe estar en `/Applications/GDW Vault.app`. Crea o actualiza el enlace
+del CLI para que use el ejecutable MCP auxiliar:
 
 ```bash
 APP="/Applications/GDW Vault.app"
+CLI="/usr/local/bin/gdw-vault"
+MCP="$APP/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP"
 sudo mkdir -p /usr/local/bin
-sudo ln -s "$APP/Contents/MacOS/GDW Vault" /usr/local/bin/gdw-vault
+if [ -L "$CLI" ]; then
+  sudo rm -f "$CLI"
+elif [ -e "$CLI" ] && ! grep -Fqx "exec \"$MCP\" \"\$@\"" "$CLI"; then
+  echo "$CLI existe y no es un enlace simbólico; revísalo antes de cambiarlo." >&2
+  exit 1
+fi
+printf '#!/bin/bash\nexec "%s" "$@"\n' "$MCP" | sudo tee "$CLI" >/dev/null
+sudo chmod 755 "$CLI"
 "$APP/Contents/Resources/InstallSupport/setup-launch-agent.sh" install
 ```
 
-El enlace requiere una cuenta de administrador; el helper registra el inicio
-automático y el servicio XPC para CLI/MCP. No vuelvas a crear el enlace si ya
-existe. Comprueba el resultado con `which gdw-vault` y `gdw-vault version`.
-La configuración del cliente MCP (por ejemplo, VS Code) sigue siendo aparte.
+La actualización del enlace requiere una cuenta de administrador; el helper
+registra el inicio automático y el servicio XPC para CLI/MCP. Comprueba el
+resultado con `which gdw-vault` y `gdw-vault version`. La configuración del
+cliente MCP (por ejemplo, VS Code) sigue siendo aparte.
 
 ### Desinstalar
 
@@ -204,9 +213,11 @@ open -a "GDW Vault"
 
 - Candado verde en la barra de estado.
 - Menú con tus grupos (📁) y conexiones por protocolo (🖥 sftp, 📂 ftp, 🌐 web).
+- **Importar** → **Desde FileZilla…**, **Desde OpenSSH…** o **Desde WinSCP…**.
 - **Administrar conexiones…** → ventana con tabla de todas las conexiones:
-  buscador, doble clic para editar, y botones Actualizar / Nueva / Editar /
-  Eliminar. «Actualizar conexiones» en el menú también recarga la tabla abierta.
+  buscador, doble clic para editar, y botones Nueva / Editar / Eliminar.
+  Para actualizar las conexiones desde el chat, usa la herramienta MCP
+  `refresh_connections`.
 - **Reiniciar GDW Vault** → reinicia la app mediante su LaunchAgent si el
   servicio está instalado y activo. Esta opción requiere que la interfaz aún
   responda; si la app está completamente bloqueada, habrá que reiniciarla desde
@@ -243,7 +254,8 @@ open -a "GDW Vault"
   (pide Touch ID); con llave SSH, **"Copiar comando de conexión"** incluye
   `-i`. También están **"Editar…"** y **"Eliminar…"** (con confirmación; borra
   el secreto del Keychain si existe).
-- **Importar FileZilla (sites.xml)…** con selector de archivos.
+- **Importar** para seleccionar una fuente: FileZilla (`sites.xml`), OpenSSH o
+  WinSCP (INI).
 
 ### Sincronización entre dispositivos
 
@@ -318,7 +330,7 @@ La configuración manual por workspace sigue disponible en `.vscode/mcp.json`:
   "servers": {
     "gdw-vault": {
       "type": "stdio",
-      "command": "/Applications/GDW Vault.app/Contents/MacOS/GDW Vault",
+      "command": "/Applications/GDW Vault.app/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP",
       "args": ["--mcp"]
     }
   }
@@ -345,8 +357,9 @@ Herramientas disponibles:
 | `update_connection` | No (campos omitidos se conservan) |
 | `delete_connection` | **Sí** — pide huella antes de borrar |
 | `list_keys` | No (llaves SSH: nombre y rutas, sin contenido) |
-| `db_query` | Lectura: ventana de gracia 15 min · Escritura: **siempre huella fresca** |
-| `ssh_exec` | Allowlist de lectura/cambios conocidos · comandos no reconocidos se elevan a ejecución nativa |
+| `start_permissive_session` | **Sí** — 15 min por defecto; `duration_minutes` permite de 1 a 60 min |
+| `db_query` | Lectura: ventana de gracia 15 min · INSERT/UPDATE: Touch ID fresco o sesión permisible · destructivas: **siempre fresco** |
+| `ssh_exec` | Allowlist de lectura/cambios conocidos · cambios moderados: Touch ID fresco o sesión permisible · ejecución nativa: **siempre fresco** |
 | `ssh_native_exec` | **Unsafe + huella fresca** |
 | `run_with_secret` | Proceso local con secreto · nativo: Unsafe + huella fresca |
 | `http_request` | Ídem — HTTP con sesión y autenticación de la conexión |
@@ -396,6 +409,23 @@ SQLite guarda metadatos de conexión y no usa cifrado a nivel de aplicación.
 macOS limita el acceso a los archivos mediante los permisos de la cuenta; otros
 procesos ejecutados por el mismo usuario pueden acceder a esos metadatos. Los
 passwords y tokens se guardan por separado en el Llavero de macOS.
+
+### Sesión permisible de edición
+
+`start_permissive_session` requiere una activación manual con Touch ID y vincula
+una autorización de 15 minutos por defecto (máximo una hora) a una o ambas
+conexiones: pasa `ssh_name`, `database_name` o los dos. El parámetro opcional
+`duration_minutes` acepta de 1 a 60 minutos. Cada permiso (`ssh_edit` y
+`database_edit`) queda asociado a su conexión. Se aplica a escrituras moderadas en modo **edición** o
+**unsafe**: comandos SSH conocidos de cambio y SQL `INSERT`/`UPDATE`. Cada
+operación todavía requiere `confirm=true`. Las operaciones destructivas,
+ejecución nativa, lectura de secretos y otros protocolos siguen pidiendo
+Touch ID fresco o permanecen bloqueados por su política. Las respuestas MCP
+indican expresamente cuándo se omitió la huella y cuándo venció la sesión; el
+aviso de vencimiento aparece al solicitar la siguiente operación protegida.
+
+La autorización existe únicamente en el proceso MCP que la inició: no se
+guarda en disco y debe crearse otra vez cuando ese cliente MCP se reinicia.
 
 ### Archivos de configuración protegidos por SSH
 
@@ -542,16 +572,25 @@ Otras protecciones incluidas:
 > paso antes de autenticar. Touch ID autoriza la operación, pero no inspecciona
 > ni separa internamente sus pasos.
 
-## Importar desde FileZilla
+## Importar conexiones
 
-Lee `sites.xml` (FileZilla3):
+El menú **Importar** admite estos formatos:
 
-- `<Folder>` anidados → grupos aplanados como `"Padre / Hijo"`.
-- `<Server>` → conexión (Name, Host, Port, User, Protocol).
-- Protocolos: 0→ftp, 1→sftp, 3→ftpes, 4→ftps, resto→ftp.
-- `<Pass encoding="base64">` se decodifica y guarda en el Keychain
-  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, solo este dispositivo).
-- Re-importar es seguro: `ON CONFLICT ... DO UPDATE` (no duplica).
+- **FileZilla**: importa `sites.xml`; carpetas anidadas se convierten en grupos.
+  Los passwords del XML se guardan en el Keychain local.
+- **OpenSSH**: importa bloques explícitos `Host` desde un archivo de
+  configuración (por ejemplo `~/.ssh/config`), incluidos alias, `HostName`,
+  `User`, `Port` e `IdentityFile`. Los bloques comodín, `Match` e `Include` no
+  se procesan. La ruta de `IdentityFile` se registra como llave; el contenido
+  de la llave privada no se copia al vault.
+- **WinSCP**: importa el archivo INI generado o exportado desde la configuración
+  de WinSCP. Admite sesiones
+  SFTP, SCP y FTP/FTPS. Los passwords cifrados de WinSCP se omiten; las rutas de
+  llaves se guardan como referencias locales, y las llaves `.ppk` pueden
+  requerir conversión a formato OpenSSH antes de usarse.
+
+Las sesiones sin host o con protocolo no compatible se omiten. Reimportar una
+sesión actualiza la conexión existente del mismo grupo sin duplicarla.
 
 ## Dónde se guardan los datos
 
@@ -634,13 +673,13 @@ cada proveedor antes de tomar decisiones.
 GDW Vault es un **gestor de conexiones para macOS** y una **bóveda local de
 credenciales** para SSH/SFTP, MySQL, PostgreSQL y APIs. Incluye un **servidor
 MCP para VS Code y GitHub Copilot** y la extensión **GDW Vault MCP** en Visual
-Studio Marketplace, exclusiva para macOS. También permite importar conexiones
-de FileZilla.
+Studio Marketplace, exclusiva para macOS. También importa conexiones de
+FileZilla, OpenSSH y WinSCP.
 
 **Búsquedas relacionadas:** gestor de conexiones macOS, administrador SSH
 para Mac, bóveda local de credenciales, servidor MCP macOS, MCP para VS Code,
-MCP para MySQL y PostgreSQL, importar sitios de FileZilla.
+MCP para MySQL y PostgreSQL, importar conexiones FileZilla/OpenSSH/WinSCP.
 
 **Related search terms:** macOS connection manager, SSH/SFTP manager, local
 secrets vault, MCP server for VS Code and GitHub Copilot, MySQL/PostgreSQL MCP
-server, FileZilla connection importer.
+server, FileZilla/OpenSSH/WinSCP connection importer.

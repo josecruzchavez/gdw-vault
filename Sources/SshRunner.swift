@@ -99,7 +99,7 @@ final class SshRunner {
                 guard confirm else {
                     return Result(ok: false, message: """
                     ⚠️ MODO EDICIÓN — el comando modifica el servidor '\(connName)'.
-                    Para ejecutarlo, repite la llamada con confirm=true y aprueba el Touch ID.
+                    Para ejecutarlo, repite con confirm=true y aprueba Touch ID, o inicia manualmente una sesión permisible `ssh_edit` para esta conexión en modo edición o unsafe.
 
                     Comando:
                     \(command)
@@ -109,7 +109,7 @@ final class SshRunner {
                 guard confirm else {
                     return Result(ok: false, message: """
                     ⚠️ MODO UNSAFE — el comando modifica el servidor '\(connName)'.
-                    Para ejecutarlo, repite la llamada con confirm=true y aprueba el Touch ID.
+                    Para ejecutarlo, repite con confirm=true. Los cambios moderados pueden usar una sesión permisible `ssh_edit`; comandos destructivos y ejecución nativa siempre requieren Touch ID fresco.
 
                     Comando:
                     \(command)
@@ -160,6 +160,12 @@ final class SshRunner {
         } else if tier == .read {
             granted = AuthSession.shared.authorize(
                 reason: "GDW Vault: ejecutar comando de lectura en \"\(connName)\"."
+            )
+        } else if tier == .moderate, (mode == "edicion" || mode == "unsafe") {
+            granted = AuthSession.shared.authorizeRemoteMutation(
+                account: conn["keychain_account"] as? String ?? "",
+                scope: .sshEdit,
+                reason: "GDW Vault: ejecutar comando de escritura en \"\(connName)\" (modo edición)."
             )
         } else {
             granted = AuthSession.shared.forceAuthorize(

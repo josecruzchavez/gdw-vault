@@ -1,12 +1,26 @@
 import Foundation
 import LocalAuthentication
 
+enum PermissiveSessionScope: String {
+    case sshEdit = "ssh_edit"
+    case databaseEdit = "database_edit"
+}
+
+struct PermissiveSessionGrant {
+    let account: String
+    let connectionName: String
+    let scope: PermissiveSessionScope
+}
+
 /// Caché de autorización Touch ID para reducir la frecuencia de prompts.
 /// Tras un Touch ID exitoso, las llamadas siguientes dentro de la ventana de
 /// gracia (15 min) no vuelven a pedirlo. El contador permite auditar cuántos
 /// prompts se pidieron y cuántos se ahorraron en la sesión del servidor MCP.
 final class AuthSession {
     static let shared = AuthSession()
+    static let minimumPermissiveSessionDurationMinutes = 1
+    static let defaultPermissiveSessionDurationMinutes = 15
+    static let maximumPermissiveSessionDurationMinutes = 60
 
     private let lock = NSRecursiveLock()
     private(set) var prompts = 0
@@ -14,6 +28,12 @@ final class AuthSession {
     private(set) var denials = 0
     private var lastAuth: Date?
     private var sensitiveReadAuthorizations: [String: Date] = [:]
+    private struct PermissiveSession {
+        let grants: [PermissiveSessionGrant]
+        let expiresAt: Date
+    }
+    private var permissiveSession: PermissiveSession?
+    private let toolAuditKey = "mx.gdw.vault.auth-session-audit"
 
     /// Secretos usados recientemente por acciones del usuario: la ventana de
     /// gracia de 15 min define qué secretos se re-sincronizan a iCloud.
@@ -79,6 +99,59 @@ final class AuthSession {
         }
     }
 
+    @discardableResult
+    func startPermissiveSession(grants: [PermissiveSessionGrant],
+                                durationMinutes: Int = AuthSession.defaultPermissiveSessionDurationMinutes,
+                                reason: String, at now: Date = Date()) -> Bool {
+        synchronized {
+            guard !grants.isEmpty,
+                  grants.allSatisfy({ !$0.account.isEmpty }),
+                  (AuthSession.minimumPermissiveSessionDurationMinutes...AuthSession.maximumPermissiveSessionDurationMinutes)
+                    .contains(durationMinutes) else { return false }
+            permissiveSession = nil
+            prompts += 1
+            guard TouchId.authorizeSync(reason: reason) else {
+                denials += 1
+                return false
+            }
+            permissiveSession = PermissiveSession(
+                grants: grants,
+                expiresAt: now.addingTimeInterval(TimeInterval(durationMinutes * 60)))
+            return true
+        }
+    }
+
+    @discardableResult
+    func authorizeRemoteMutation(account: String, scope: PermissiveSessionScope,
+                                 reason: String, at now: Date = Date()) -> Bool {
+        synchronized {
+            if let session = permissiveSession {
+                let remaining = session.expiresAt.timeIntervalSince(now)
+                if remaining <= 0 {
+                    permissiveSession = nil
+                    setToolAudit("La sesión permisible venció; se solicitó autenticación para esta operación.")
+                } else if let grant = session.grants.first(where: {
+                    $0.account == account && $0.scope == scope
+                }) {
+                    cachedUses += 1
+                    setToolAudit(
+                        "Huella omitida por sesión permisible (conexión «\(grant.connectionName)», permiso \(scope.rawValue); vence en \(Int(remaining.rounded(.up))) s)."
+                    )
+                    return true
+                }
+            }
+            return forceAuthorize(reason: reason, at: now)
+        }
+    }
+
+    func beginToolCall() {
+        Thread.current.threadDictionary.removeObject(forKey: toolAuditKey)
+    }
+
+    private func setToolAudit(_ message: String) {
+        Thread.current.threadDictionary[toolAuditKey] = message as NSString
+    }
+
     func hasSensitiveReadAuthorization(account: String, at now: Date = Date()) -> Bool {
         synchronized {
             guard !account.isEmpty,
@@ -90,12 +163,12 @@ final class AuthSession {
 
     /// Siempre pide Touch ID (operaciones destructivas) y refresca la ventana.
     @discardableResult
-    func forceAuthorize(reason: String) -> Bool {
+    func forceAuthorize(reason: String, at now: Date = Date()) -> Bool {
         synchronized {
+            prompts += 1
             let granted = TouchId.authorizeSync(reason: reason)
             if granted {
-                prompts += 1
-                lastAuth = Date()
+                lastAuth = now
             } else {
                 denials += 1
             }
@@ -110,6 +183,7 @@ final class AuthSession {
             denials = 0
             lastAuth = nil
             sensitiveReadAuthorizations.removeAll()
+            permissiveSession = nil
         }
     }
 
@@ -122,6 +196,9 @@ final class AuthSession {
             var parts = ["Touch ID pedido \(prompts) \(prompts == 1 ? "vez" : "veces")"]
             if cachedUses > 0 {
                 parts.append("\(cachedUses) llamadas reutilizaron la autorización (ventana \(Int(window / 60)) min)")
+            }
+            if let audit = Thread.current.threadDictionary[toolAuditKey] as? String {
+                parts.append(audit)
             }
             if denials > 0 {
                 parts.append("\(denials) rechazos")

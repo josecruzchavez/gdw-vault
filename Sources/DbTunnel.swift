@@ -238,7 +238,7 @@ final class DbTunnel {
                 guard confirm else {
                     return Result(ok: false, message: """
                     ⚠️ MODO EDICIÓN — el SQL modifica datos en '\(connName)'.
-                    Para ejecutarlo, repite la llamada con confirm=true y aprueba el Touch ID.
+                    Para ejecutarlo, repite con confirm=true y aprueba Touch ID, o inicia manualmente una sesión permisible `database_edit` para esta conexión.
 
                     SQL:
                     \(sql)
@@ -248,7 +248,7 @@ final class DbTunnel {
                 guard confirm else {
                     return Result(ok: false, message: """
                     ⚠️ MODO UNSAFE — el SQL modifica datos o estructura en '\(connName)'.
-                    Para ejecutarlo, repite la llamada con confirm=true y aprueba el Touch ID.
+                    Para ejecutarlo, repite con confirm=true. INSERT/UPDATE pueden usar una sesión permisible `database_edit`; SQL destructivo siempre requiere Touch ID fresco.
 
                     SQL:
                     \(sql)
@@ -326,14 +326,22 @@ final class DbTunnel {
             sshPort = sshConn["port"] as? Int ?? 22
         }
 
-        // Touch ID según el tipo de consulta:
-        // - Solo lectura: ventana de gracia (15 min), no repite prompt.
-        // - Escritura permitida (edición/unsafe + confirm): Touch ID fresco siempre.
+        // Las escrituras moderadas en modo edición pueden usar una sesión
+        // permisible explícita; otras escrituras mantienen Touch ID fresco.
         let granted: Bool
         if tier != .read {
-            granted = AuthSession.shared.forceAuthorize(
-                reason: "GDW Vault: ejecutar SQL de escritura en \"\(connName)\" (modo \(mode))."
-            )
+            if (mode == "edicion" || mode == "unsafe"),
+               tier == .insert || tier == .update {
+                granted = AuthSession.shared.authorizeRemoteMutation(
+                    account: dbConn["keychain_account"] as? String ?? "",
+                    scope: .databaseEdit,
+                    reason: "GDW Vault: ejecutar SQL de escritura en \"\(connName)\" (modo edición)."
+                )
+            } else {
+                granted = AuthSession.shared.forceAuthorize(
+                    reason: "GDW Vault: ejecutar SQL de escritura en \"\(connName)\" (modo \(mode))."
+                )
+            }
         } else {
             granted = AuthSession.shared.authorize(
                 reason: "GDW Vault: usar los accesos guardados para ejecutar SQL en \"\(connName)\"."
