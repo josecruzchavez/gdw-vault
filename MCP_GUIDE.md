@@ -97,6 +97,9 @@ de VS Code, también después de actualizar GDW Vault. Esto termina el proceso
 MCP de la versión anterior y hace que el cliente inicie el helper nuevo.
 Comprueba la conexión pidiendo al asistente que liste los grupos o conexiones
 disponibles; esas herramientas no devuelven passwords.
+Para ver las capacidades y límites desde el chat, pide al asistente que use
+`vault_help`. La descripción que devuelve está incluida en el servidor MCP y
+no depende de que el README esté instalado en esa máquina.
 
 La configuración `.vscode/mcp.json` es específica de VS Code y se conserva por
 compatibilidad. Para otros clientes MCP, registra el servidor como **stdio**

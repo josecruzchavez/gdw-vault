@@ -1,7 +1,10 @@
 # Historial de cambios
 
-## 1.7.1 — 2026-12-04
+## 1.7.2 — 2026-12-04
 
+- Añade la herramienta MCP `vault_help`, que responde en el chat qué puede
+  hacerse con GDW Vault y explica sus límites de seguridad. La ayuda está
+  incluida en el servidor empaquetado y no depende del README del repositorio.
 - Separa el servidor MCP de la app gráfica en un bundle auxiliar con identidad
   propia. Si se abre otra instancia gráfica, solicita mostrar el icono de la
   instancia existente en la barra de menús, sin confundirla con el proceso MCP.
@@ -23,6 +26,9 @@
   Las claves privadas no se copian al vault y las contraseñas cifradas de
   WinSCP no se importan; OpenSSH procesa bloques `Host` explícitos, sin
   `Match`, `Include` ni patrones comodín.
+
+## 1.7.1 — 2026-12-03
+
 - Añade comprobación de versiones de GitHub Releases al iniciar y como máximo
   cada 72 horas, con aviso discreto en el menú y búsqueda manual. No descarga
   ni instala actualizaciones automáticamente.

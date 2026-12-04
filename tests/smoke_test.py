@@ -31,7 +31,7 @@ APP = os.environ.get("GDW_VAULT_BIN") or os.path.join(PROJECT_DIR, "gdw-vault")
 DB = os.path.expanduser("~/Library/Application Support/GDWVault/vault.db")
 
 EXPECTED_TOOLS = [
-    "start_permissive_session", "search_connections", "list_groups", "list_connections",
+    "vault_help", "start_permissive_session", "search_connections", "list_groups", "list_connections",
     "refresh_connections", "get_connection",
     "get_connection_password", "create_connection", "update_connection",
     "delete_connection", "list_keys", "db_query", "ssh_exec", "ssh_native_exec",
@@ -278,6 +278,12 @@ def run_unattended(s):
     missing = [t for t in EXPECTED_TOOLS if t not in tools]
     s.check(f"tools/list: {len(EXPECTED_TOOLS)} herramientas presentes", not missing,
             f"faltan: {missing}")
+    help_result = s.tool_result("vault_help", {})
+    help_text = help_result.get("help", "")
+    s.check("vault_help: explica capacidades y permisos sin README",
+            "FileZilla" in help_text and "Touch ID" in help_text
+            and "start_permissive_session" in help_text,
+            str(help_result)[:180])
     permissive_tool = next(
         (tool for tool in (resp or {}).get("result", {}).get("tools", [])
          if tool.get("name") == "start_permissive_session"),

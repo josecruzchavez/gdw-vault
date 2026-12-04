@@ -5,6 +5,20 @@ import Foundation
 /// VS Code lo lanza como: gdw-vault --mcp
 final class McpServer {
     private let store = Store.shared
+    private static let vaultHelpText = """
+    GDW Vault — ayuda
+
+    Desde el chat puedes:
+    • Consultar grupos y conexiones, buscar por nombres aproximados y ver detalles sin revelar secretos.
+    • Crear o actualizar conexiones, y eliminar conexiones con autorización.
+    • Ejecutar comandos SSH permitidos, consultar MySQL/PostgreSQL y enviar solicitudes HTTP/API según el modo de cada conexión.
+    • Ejecutar procesos locales con el secreto de una conexión mediante run_with_secret.
+    • Revisar metadatos de llaves SSH; las llaves privadas no se muestran.
+
+    En la aplicación también puedes administrar grupos e importar conexiones desde FileZilla, OpenSSH y WinSCP.
+
+    Seguridad: las acciones protegidas pueden requerir confirm=true y Touch ID. start_permissive_session permite escrituras moderadas SSH y SQL INSERT/UPDATE en conexiones seleccionadas durante 15 minutos por defecto (configurable hasta 60); cada operación aún requiere confirm=true. Acciones destructivas, ejecución nativa y lectura de secretos siguen requiriendo autorización fresca. La sesión solo dura mientras siga activo este proceso MCP.
+    """
     private let toolQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "mx.gdw.vault.mcp-tools"
@@ -110,6 +124,11 @@ final class McpServer {
 
     private func toolsManifest() -> [[String: Any]] {
         [
+            [
+                "name": "vault_help",
+                "description": "Muestra en el chat las capacidades y límites de seguridad de GDW Vault. Úsala cuando el usuario pregunte qué puede hacer con el vault; el contenido está incluido en la aplicación y no depende del README.",
+                "inputSchema": ["type": "object", "properties": [:]],
+            ],
             [
                 "name": "start_permissive_session",
                 "description": "Inicia manualmente, tras un único Touch ID, una autorización temporal de 15 minutos por defecto y hasta 60 minutos para una o ambas conexiones. duration_minutes acepta de 1 a 60. Invócala solo cuando el usuario solicite explícitamente iniciar la sesión. Pasa ssh_name para ssh_edit, database_name para database_edit, o ambos. Cubre solo escrituras moderadas con la conexión en modo 'edición' o 'unsafe'; no habilita ejecución nativa, acciones destructivas ni lectura de secretos. Cada operación sigue requiriendo confirm=true y la respuesta MCP registra cuándo se omitió Touch ID. La sesión vive solo en este proceso MCP.",
@@ -360,6 +379,9 @@ final class McpServer {
         let args = params["arguments"] as? [String: Any] ?? [:]
 
         switch name {
+        case "vault_help":
+            result(id, ["content": textContent(jsonString(["help": Self.vaultHelpText]))])
+
         case "start_permissive_session":
             startPermissiveSession(id: id, args: args)
 
