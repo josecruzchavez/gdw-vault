@@ -1,5 +1,23 @@
 # Historial de cambios
 
+## 1.7.3 — 2026-12-16
+
+- Corrige la apertura del menú al abrir una segunda instancia de la app: el
+  menú se presenta con `NSMenu.popUp` anclado al icono fuera del callback de la
+  notificación distribuida, se agrupan solicitudes duplicadas y se atiende el
+  evento `reopen` de macOS. Evita que el hilo principal quede bloqueado en el
+  tracking del botón y deje de responder.
+- El watchdog del hilo principal se pausa mientras el menú está abierto y
+  reinicia su heartbeat al cerrarlo, para no terminar el proceso por dejar un
+  menú desplegado.
+- Touch ID evalúa `deviceOwnerAuthentication`, de modo que la contraseña del
+  equipo funciona como alternativa cuando no se usa biometría o se rechaza la
+  solicitud de huella.
+- Amplía el registro de diagnóstico: marcas con milisegundos, escritura segura
+  entre procesos (`O_APPEND`), eventos de arranque y bloqueo de instancia con
+  PID, activación y estado del menú, llamadas a herramientas MCP y evaluación
+  de Touch ID.
+
 ## 1.7.2 — 2026-12-04
 
 - Añade la herramienta MCP `vault_help`, que responde en el chat qué puede

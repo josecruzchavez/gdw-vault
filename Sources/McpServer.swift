@@ -42,6 +42,9 @@ final class McpServer {
         }
         source.setCancelHandler {
             // EOF en stdin: el cliente cerró la sesión, terminar limpio.
+            DiagnosticLogger.record(
+                "mcp_process_eof",
+                "pid=\(ProcessInfo.processInfo.processIdentifier)")
             exit(0)
         }
         source.resume()
@@ -50,6 +53,9 @@ final class McpServer {
         // queue en un hilo de trabajo, así que usamos el run loop de Cocoa.
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        DiagnosticLogger.record(
+            "mcp_run_loop_begin",
+            "pid=\(ProcessInfo.processInfo.processIdentifier) bundle=\(Bundle.main.bundleIdentifier ?? "unknown")")
         app.run()
     }
 
@@ -377,6 +383,16 @@ final class McpServer {
             return
         }
         let args = params["arguments"] as? [String: Any] ?? [:]
+        let toolStarted = DispatchTime.now().uptimeNanoseconds
+        DiagnosticLogger.record(
+            "mcp_tool_begin",
+            "tool=\(name) pid=\(ProcessInfo.processInfo.processIdentifier) main_thread=\(Thread.isMainThread)")
+        defer {
+            let elapsedMs = (DispatchTime.now().uptimeNanoseconds - toolStarted) / 1_000_000
+            DiagnosticLogger.record(
+                "mcp_tool_end",
+                "tool=\(name) pid=\(ProcessInfo.processInfo.processIdentifier) duration_ms=\(elapsedMs)")
+        }
 
         switch name {
         case "vault_help":
@@ -645,6 +661,9 @@ final class McpServer {
         // AppKit modals are presented on the main thread.
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        DiagnosticLogger.record(
+            "mcp_password_prompt_begin",
+            "pid=\(ProcessInfo.processInfo.processIdentifier) main_thread=\(Thread.isMainThread) app_active=\(app.isActive) modal=\(app.modalWindow != nil)")
         app.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
@@ -661,11 +680,17 @@ final class McpServer {
         alert.addButton(withTitle: "Copiar al portapapeles")
         alert.addButton(withTitle: "Proceder (mostrar en el chat)")
         alert.addButton(withTitle: "Cancelar")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .copy
-        case .alertSecondButtonReturn: return .reveal
-        default: return .cancel
+        let response = alert.runModal()
+        let delivery: PasswordDelivery
+        switch response {
+        case .alertFirstButtonReturn: delivery = .copy
+        case .alertSecondButtonReturn: delivery = .reveal
+        default: delivery = .cancel
         }
+        DiagnosticLogger.record(
+            "mcp_password_prompt_end",
+            "pid=\(ProcessInfo.processInfo.processIdentifier) response=\(response.rawValue) delivery=\(delivery)")
+        return delivery
     }
 
     // MARK: - Tools de escritura (CRUD)

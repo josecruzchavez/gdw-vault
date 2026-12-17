@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 @main
 struct VaultMain {
@@ -7,6 +8,9 @@ struct VaultMain {
 
         // Modo servidor MCP para VS Code: gdw-vault --mcp
         if args.contains("--mcp") {
+            DiagnosticLogger.record(
+                "mcp_process_start",
+                "pid=\(ProcessInfo.processInfo.processIdentifier) ppid=\(getppid()) bundle=\(Bundle.main.bundleIdentifier ?? "unknown") executable=\(ProcessInfo.processInfo.processName)")
             setvbuf(stdout, nil, _IOLBF, 0)
             McpServer().run()
             return
@@ -126,15 +130,36 @@ struct VaultMain {
         }
 
         // Modo GUI por defecto: barra de estado
+        let processInfo = ProcessInfo.processInfo
+        let bundleID = Bundle.main.bundleIdentifier ?? "unknown"
+        DiagnosticLogger.record(
+            "gui_launch_request",
+            "pid=\(processInfo.processIdentifier) ppid=\(getppid()) bundle=\(bundleID) executable=\(processInfo.processName) args_count=\(args.count)")
         guard StatusInstanceLock.acquire() else {
+            DiagnosticLogger.record(
+                "gui_duplicate_instance",
+                "pid=\(processInfo.processIdentifier) bundle=\(bundleID)")
             StatusUI.requestExistingInstanceToShow()
+            DiagnosticLogger.record(
+                "gui_duplicate_handoff_done",
+                "pid=\(processInfo.processIdentifier)")
             return
         }
-        guard UsageNotice.requireAcceptance() else { return }
+        DiagnosticLogger.record(
+            "gui_primary_instance",
+            "pid=\(processInfo.processIdentifier) bundle=\(bundleID)")
+        let acceptedNotice = UsageNotice.requireAcceptance()
+        DiagnosticLogger.record(
+            "usage_notice_checked",
+            "accepted=\(acceptedNotice) pid=\(processInfo.processIdentifier)")
+        guard acceptedNotice else { return }
         let app = NSApplication.shared
         let delegate = StatusUI()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
+        DiagnosticLogger.record(
+            "gui_run_loop_begin",
+            "pid=\(processInfo.processIdentifier) bundle=\(bundleID)")
         let mainMenu = NSMenu()
         let editMenuItem = NSMenuItem(title: "Edición", action: nil, keyEquivalent: "")
         let editMenu = NSMenu(title: "Edición")

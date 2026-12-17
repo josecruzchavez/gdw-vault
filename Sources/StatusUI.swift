@@ -6,6 +6,12 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let showRequestNotification = "mx.gdw.vault.show-status-item"
     private var item: NSStatusItem!
     private var menu: NSMenu!
+    private var isMenuOpen = false
+    private var isPresentingMenu = false
+    private var pendingShowRequestID: String?
+    private var pendingShowStarted: UInt64 = 0
+    private var menuWillOpenCount = 0
+    private var menuNeedsUpdateCount = 0
     private let databaseService = DatabaseService()
     private let store = Store.shared
     private let importer = FileZillaImporter()
@@ -17,7 +23,12 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ("Invítame un cafecito", "https://www.paypal.com/paypalme/gestiondigitalweb")
     ]
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        DiagnosticLogger.record("will_finish_launching", uiState())
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DiagnosticLogger.record("did_finish_launching_begin", uiState())
         DiagnosticLogger.appLaunched()
         databaseService.start()
         MainThreadWatchdog.shared.start()
@@ -27,33 +38,169 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: Notification.Name(Self.showRequestNotification),
             object: nil
         )
+        DiagnosticLogger.record(
+            "show_observer_registered",
+            "notification=\(Self.showRequestNotification) \(uiState())")
         createStatusItem()
         ReleaseChecker.shared.start { [weak self] update in
             self?.item.button?.toolTip = update.map {
                 "GDW Vault — versión \($0.version) disponible"
             } ?? "GDW Vault (nativo)"
         }
+        DiagnosticLogger.record("did_finish_launching_end", uiState())
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        DiagnosticLogger.record("app_did_become_active", uiState())
+        if pendingShowRequestID != nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.presentPendingStatusMenu()
+            }
+        }
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        DiagnosticLogger.record("app_will_resign_active", uiState())
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        DiagnosticLogger.record("app_should_handle_reopen", "has_visible_windows=\(flag) \(uiState())")
+        if item != nil {
+            let requestID = "reopen-\(String(UUID().uuidString.prefix(8)))"
+            enqueueShowMenu(requestID: requestID)
+        }
+        return true
     }
 
     static func requestExistingInstanceToShow() {
+        let requestID = String(UUID().uuidString.prefix(12))
+        let senderPID = String(ProcessInfo.processInfo.processIdentifier)
+        let bundleID = Bundle.main.bundleIdentifier ?? "unknown"
+        DiagnosticLogger.record(
+            "show_request_post_begin",
+            "request_id=\(requestID) sender_pid=\(senderPID) bundle=\(bundleID) main_thread=\(Thread.isMainThread)")
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name(showRequestNotification),
             object: nil,
-            userInfo: nil,
+            userInfo: [
+                "request_id": requestID,
+                "sender_pid": senderPID,
+            ],
             deliverImmediately: true
         )
+        DiagnosticLogger.record(
+            "show_request_post_end",
+            "request_id=\(requestID) sender_pid=\(senderPID)")
     }
 
     @objc private func handleShowRequest(_ notification: Notification) {
+        let requestID = notification.userInfo?["request_id"] as? String ?? "none"
+        let senderPID = notification.userInfo?["sender_pid"] as? String ?? "none"
+        DiagnosticLogger.record(
+            "show_request_received",
+            "request_id=\(requestID) sender_pid=\(senderPID) notification=\(notification.name.rawValue) \(uiState())")
         guard item != nil else {
+            DiagnosticLogger.record("show_request_create_status_item", "request_id=\(requestID) \(uiState())")
             createStatusItem()
+            DiagnosticLogger.record("show_request_status_item_created", "request_id=\(requestID) \(uiState())")
             return
         }
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        item.button?.performClick(nil)
+        enqueueShowMenu(requestID: requestID)
+    }
+
+    /// Programa la apertura del menú fuera del callback de la notificación
+    /// distribuida. No se usa `performClick`: en una app accessory sin ventanas
+    /// macOS puede no activarla y el clic sintético deja el tracking loop del
+    /// botón bloqueado (el hilo principal deja de atender señales y después el
+    /// watchdog termina el proceso). `NSMenu.popUp` anclado a la pantalla abre
+    /// el menú de forma fiable aunque la app siga inactiva.
+    private func enqueueShowMenu(requestID: String) {
+        if isMenuOpen || isPresentingMenu {
+            DiagnosticLogger.record("show_request_ignored_menu_open", "request_id=\(requestID) \(uiState())")
+            return
+        }
+        if pendingShowRequestID != nil {
+            DiagnosticLogger.record(
+                "show_request_coalesced",
+                "request_id=\(requestID) pending_request_id=\(pendingShowRequestID ?? "none") \(uiState())")
+            return
+        }
+
+        pendingShowRequestID = requestID
+        pendingShowStarted = DispatchTime.now().uptimeNanoseconds
+        DispatchQueue.main.async { [weak self] in
+            self?.presentPendingStatusMenu()
+        }
+    }
+
+    private func presentPendingStatusMenu() {
+        guard let requestID = pendingShowRequestID else { return }
+        pendingShowRequestID = nil
+        guard !isMenuOpen, !isPresentingMenu, let button = item.button else {
+            DiagnosticLogger.record("show_request_menu_skipped", "request_id=\(requestID) \(uiState())")
+            return
+        }
+
+        let app = NSApplication.shared
+        DiagnosticLogger.record("show_request_activate_begin", "request_id=\(requestID) \(uiState())")
+        if #available(macOS 14.0, *) {
+            app.activate()
+        } else {
+            app.activate(ignoringOtherApps: true)
+        }
+        DiagnosticLogger.record("show_request_activate_end", "request_id=\(requestID) \(uiState())")
+
+        let openCountBefore = menuWillOpenCount
+        let clickStarted = DispatchTime.now().uptimeNanoseconds
+        let buttonRectInWindow = button.convert(button.bounds, to: nil)
+        let screenRect = button.window?.convertToScreen(buttonRectInWindow)
+        DiagnosticLogger.record(
+            "show_request_menu_popup_begin",
+            "request_id=\(requestID) button_exists=true anchor_available=\(screenRect != nil) menu_open_count=\(openCountBefore) \(uiState())")
+        isPresentingMenu = true
+        let selected: Bool
+        if let screenRect {
+            let location = NSPoint(x: screenRect.minX, y: screenRect.minY)
+            selected = menu.popUp(positioning: nil, at: location, in: nil)
+        } else {
+            DiagnosticLogger.record("show_request_menu_unavailable", "request_id=\(requestID) \(uiState())")
+            selected = false
+        }
+        isPresentingMenu = false
+        let clickElapsedMs = (DispatchTime.now().uptimeNanoseconds - clickStarted) / 1_000_000
+        let totalElapsedMs = (DispatchTime.now().uptimeNanoseconds - pendingShowStarted) / 1_000_000
+        DiagnosticLogger.record(
+            "show_request_menu_popup_end",
+            "request_id=\(requestID) duration_ms=\(clickElapsedMs) total_ms=\(totalElapsedMs) selected=\(selected) menu_opened=\(menuWillOpenCount > openCountBefore) menu_open_count=\(menuWillOpenCount) \(uiState())")
+
+        for delayMs in [100, 500] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+                guard let self else { return }
+                DiagnosticLogger.record(
+                    "show_request_settled",
+                    "request_id=\(requestID) target_delay_ms=\(delayMs) menu_opened=\(self.menuWillOpenCount > openCountBefore) \(self.uiState())")
+            }
+        }
+    }
+
+    private func uiState() -> String {
+        guard Thread.isMainThread else {
+            return "main_thread=false pid=\(ProcessInfo.processInfo.processIdentifier)"
+        }
+        let app = NSApplication.shared
+        let policy: String
+        switch app.activationPolicy() {
+        case .regular: policy = "regular"
+        case .accessory: policy = "accessory"
+        case .prohibited: policy = "prohibited"
+        @unknown default: policy = "unknown"
+        }
+        let currentEvent = app.currentEvent.map { "\($0.type.rawValue)" } ?? "none"
+        return "main_thread=true pid=\(ProcessInfo.processInfo.processIdentifier) active=\(app.isActive) hidden=\(app.isHidden) running=\(app.isRunning) modal=\(app.modalWindow != nil) key_window=\(app.keyWindow != nil) main_window=\(app.mainWindow != nil) policy=\(policy) current_event=\(currentEvent) item=\(item != nil) button=\(item?.button != nil) item_visible=\(item?.isVisible ?? false) button_window_visible=\(item?.button?.window?.isVisible ?? false) menu_open=\(isMenuOpen) menu_open_count=\(menuWillOpenCount)"
     }
 
     private func createStatusItem() {
+        DiagnosticLogger.record("status_item_create_begin", uiState())
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu = NSMenu()
         menu.delegate = self
@@ -62,6 +209,9 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let icon = statusIcon()
         item.button?.image = icon
         item.button?.toolTip = "GDW Vault (nativo)"
+        DiagnosticLogger.record(
+            "status_item_created",
+            "button_exists=\(item.button != nil) icon_named=\(NSImage(named: "StatusIcon") != nil) \(uiState())")
 
         rebuild()
     }
@@ -164,12 +314,39 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        DiagnosticLogger.record("app_will_terminate", uiState())
         DiagnosticLogger.appWillTerminate()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menuNeedsUpdateCount += 1
+        let started = DispatchTime.now().uptimeNanoseconds
+        DiagnosticLogger.record(
+            "menu_needs_update_begin",
+            "count=\(menuNeedsUpdateCount) \(uiState())")
         ReleaseChecker.shared.checkIfDue()
         rebuild()
+        let elapsedMs = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+        DiagnosticLogger.record(
+            "menu_needs_update_end",
+            "count=\(menuNeedsUpdateCount) duration_ms=\(elapsedMs) items=\(menu.items.count) \(uiState())")
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+        menuWillOpenCount += 1
+        MainThreadWatchdog.shared.setMenuTracking(true)
+        DiagnosticLogger.record(
+            "menu_will_open",
+            "open_count=\(menuWillOpenCount) items=\(menu.items.count) \(uiState())")
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+        MainThreadWatchdog.shared.setMenuTracking(false)
+        DiagnosticLogger.record(
+            "menu_did_close",
+            "open_count=\(menuWillOpenCount) \(uiState())")
     }
 
     private func protoIcon(_ proto: String) -> String {
@@ -193,6 +370,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func checkForUpdates() {
+        DiagnosticLogger.record("action_check_for_updates", "\(uiState())")
         ReleaseChecker.shared.checkNow { [weak self] result in
             guard let self else { return }
             self.rebuild()
@@ -306,6 +484,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openConnection(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? Int,
               store.findConnection(id: id) != nil else { return }
+        DiagnosticLogger.record("action_open_connection", "connection_id=\(id) \(uiState())")
         showConnectionDetails(id: id)
     }
 
@@ -423,6 +602,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openManager() {
+        DiagnosticLogger.record("action_open_manager", uiState())
         // Diferido: abrir ventanas dentro del callstack de cierre del menú
         // de la barra de estado corrompe el estado de animación de AppKit.
         DispatchQueue.main.async {
@@ -431,14 +611,17 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openDiagnostics() {
+        DiagnosticLogger.record("action_open_diagnostics", uiState())
         do {
             try DiagnosticLogger.openLog()
         } catch {
+            DiagnosticLogger.record("action_open_diagnostics_failed", error.localizedDescription)
             infoAlert("No se pudo abrir el registro", error.localizedDescription, warning: true)
         }
     }
 
     @objc private func openKeys() {
+        DiagnosticLogger.record("action_open_keys", uiState())
         DispatchQueue.main.async {
             KeysManager.shared.show()
         }
@@ -530,6 +713,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showAbout() {
+        DiagnosticLogger.record("action_show_about", "\(uiState())")
         let alert = NSAlert()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Desarrollo"
         alert.messageText = "GDW Vault"
@@ -583,6 +767,7 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showUsageNotice() {
+        DiagnosticLogger.record("action_show_usage_notice", "\(uiState())")
         UsageNotice.presentForReview()
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 enum DiagnosticLogger {
@@ -18,7 +19,8 @@ enum DiagnosticLogger {
         } else {
             priorExit = "unknown"
         }
-        record("app_launch", "pid=\(ProcessInfo.processInfo.processIdentifier) previous_exit=\(priorExit) previous_pid=\(previous?["pid"] ?? "unknown")")
+        let bundleID = Bundle.main.bundleIdentifier ?? "unknown"
+        record("app_launch", "pid=\(ProcessInfo.processInfo.processIdentifier) ppid=\(getppid()) bundle=\(bundleID) previous_exit=\(priorExit) previous_pid=\(previous?["pid"] ?? "unknown")")
         writeSession(clean: false)
     }
 
@@ -28,8 +30,10 @@ enum DiagnosticLogger {
     }
 
     static func record(_ event: String, _ details: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-        let line = "\(timestamp) \(event) \(details)\n"
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let timestamp = formatter.string(from: Date())
+        let line = "\(timestamp) \(sanitize(event)) \(sanitize(details))\n"
         NSLog("GDW Vault diagnostic: %@", line.trimmingCharacters(in: .newlines))
 
         lock.lock()
@@ -52,13 +56,38 @@ enum DiagnosticLogger {
                     atPath: logURL.path, contents: nil,
                     attributes: [.posixPermissions: 0o600])
             }
-            let handle = try FileHandle(forWritingTo: logURL)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: Data(line.utf8))
+            // O_APPEND: la app principal y una instancia duplicada escriben al
+            // mismo archivo; una sola escritura por línea conserva el orden.
+            let fd = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR)
+            guard fd >= 0 else {
+                NSLog("GDW Vault: no se pudo abrir el registro de diagnóstico (errno %d)", errno)
+                return
+            }
+            defer { close(fd) }
+            let data = Data(line.utf8)
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                while offset < raw.count {
+                    let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                    if written > 0 {
+                        offset += written
+                    } else if written < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
         } catch {
             NSLog("GDW Vault: no se pudo escribir el registro de diagnóstico: %@", error.localizedDescription)
         }
+    }
+
+    private static func sanitize(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
     }
 
     static func openLog() throws {

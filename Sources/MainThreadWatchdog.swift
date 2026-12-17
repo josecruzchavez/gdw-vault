@@ -6,6 +6,7 @@ final class MainThreadWatchdog {
 
     private let lock = NSLock()
     private var lastHeartbeat = DispatchTime.now().uptimeNanoseconds
+    private var menuTracking = false
     private var heartbeatTimer: DispatchSourceTimer?
     private var monitorTimer: DispatchSourceTimer?
 
@@ -33,10 +34,25 @@ final class MainThreadWatchdog {
         lock.unlock()
     }
 
+    /// El tracking de un NSMenu ejecuta el run loop en modo de seguimiento de
+    /// eventos, donde el timer de heartbeat (default mode) no se dispara. Sin
+    /// esta pausa, dejar un menú abierto más de 45 s se confunde con un bloqueo
+    /// del hilo principal y termina el proceso.
+    func setMenuTracking(_ active: Bool) {
+        lock.lock()
+        menuTracking = active
+        if !active {
+            lastHeartbeat = DispatchTime.now().uptimeNanoseconds
+        }
+        lock.unlock()
+    }
+
     private func checkHeartbeat() {
         lock.lock()
+        let tracking = menuTracking
         let elapsed = DispatchTime.now().uptimeNanoseconds - lastHeartbeat
         lock.unlock()
+        guard !tracking else { return }
         guard elapsed > 45_000_000_000 else { return }
 
         DiagnosticLogger.record(
