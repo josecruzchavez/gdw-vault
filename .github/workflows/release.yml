@@ -55,6 +55,12 @@ jobs:
             echo "No hay notas de publicación para VERSION=$VERSION en CHANGELOG.md." >&2
             exit 1
           fi
+          sed '/./,$!d' "$NOTES_FILE" > "$RUNNER_TEMP/release-notes-body.md"
+          {
+            printf '> **Instalación recomendada:** descarga el instalador `.pkg` universal de esta versión. Configura automáticamente la app, el servicio local y el comando `gdw-vault`.\n\n'
+            cat "$RUNNER_TEMP/release-notes-body.md"
+          } > "$RUNNER_TEMP/release-notes-final.md"
+          mv "$RUNNER_TEMP/release-notes-final.md" "$NOTES_FILE"
           echo "RELEASE_NOTES_PATH=$NOTES_FILE" >> "$GITHUB_ENV"
 
       - name: Import Developer ID certificates

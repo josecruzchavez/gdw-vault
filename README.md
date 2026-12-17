@@ -140,11 +140,11 @@ del Llavero.
 
 ### Instalación desde una release
 
-Descargas directas de la release actual **v1.7.3**:
+Para la mayoría, la forma recomendada es el instalador `.pkg` de la release actual **v1.7.3**: descárgalo, ábrelo y sigue el asistente. Deja la app, el servicio local y el comando `gdw-vault` configurados sin pasos manuales.
 
-- [Instalador recomendado `.pkg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.3-universal.pkg): instala la app y configura el servicio y la CLI.
-- [App `.dmg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.3-universal.dmg): abre el disco y arrastra **GDW Vault.app** a **Aplicaciones**.
-- [App `.zip`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.3-universal.zip): alternativa al DMG para instalación manual.
+- [Instalador `.pkg` (recomendado)](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.3-universal.pkg): instala la app y configura el servicio y la CLI.
+- [App `.dmg`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.3-universal.dmg): instalación manual; abre el disco y arrastra **GDW Vault.app** a **Aplicaciones**.
+- [App `.zip`](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/GDW-Vault-1.7.3-universal.zip): alternativa manual al DMG.
 - [Checksums SHA-256](https://github.com/josecruzchavez/gdw-vault/releases/latest/download/SHA256SUMS.txt).
 
 La app universal funciona en Macs Apple Silicon e Intel, y está firmada y
@@ -152,14 +152,16 @@ notarizada por Apple. No necesitas clonar el repositorio ni compilar el código.
 Consulta [GitHub Releases](https://github.com/josecruzchavez/gdw-vault/releases/latest)
 para ver versiones anteriores y sus notas.
 
-El `.pkg` firmado y notarizado ofrece una instalación automatizada; el `.dmg`
-y el `.zip` solo instalan la app. Si prefieres Homebrew, el Cask automatiza la
-misma configuración.
+El `.pkg` firmado y notarizado ofrece una instalación automatizada y es la
+opción recomendada para la mayoría; el `.dmg` y el `.zip` solo instalan la app.
+Si prefieres Homebrew, el Cask automatiza la misma configuración.
 
 #### Configurar el CLI después de instalar el `.dmg` o `.zip`
 
-La app debe estar en `/Applications/GDW Vault.app`. Crea o actualiza el enlace
-simbólico del CLI hacia el ejecutable de la app (el mismo que usa el `.pkg`):
+Este paso solo es necesario si instalaste manualmente el `.dmg` o el `.zip`; el
+`.pkg` y Homebrew ya dejan el CLI listo. La app debe estar en
+`/Applications/GDW Vault.app`. Crea o actualiza el enlace simbólico del CLI
+hacia el ejecutable de la app (el mismo que usa el `.pkg`):
 
 ```bash
 APP="/Applications/GDW Vault.app"
