@@ -160,8 +160,10 @@ Si prefieres Homebrew, el Cask automatiza la misma configuración.
 
 Este paso solo es necesario si instalaste manualmente el `.dmg` o el `.zip`; el
 `.pkg` y Homebrew ya dejan el CLI listo. La app debe estar en
-`/Applications/GDW Vault.app`. Crea o actualiza el enlace simbólico del CLI
-hacia el ejecutable de la app (el mismo que usa el `.pkg`):
+`/Applications/GDW Vault.app`. Crea o actualiza el comando `gdw-vault` para que
+ejecute el helper MCP auxiliar (`GDW Vault MCP`), no el ejecutable de la app
+GUI: así los procesos de CLI/MCP no se registran en macOS como la app abierta y
+abrir GDW Vault desde Aplicaciones siempre funciona.
 
 ```bash
 APP="/Applications/GDW Vault.app"
@@ -182,11 +184,12 @@ if [ -e "$CLI" ] || [ -L "$CLI" ]; then
   fi
   sudo rm -f "$CLI"
 fi
-sudo ln -s "$APP_EXECUTABLE" "$CLI"
+printf '#!/bin/bash\nexec "%s" "$@"\n' "$MCP" | sudo tee "$CLI" >/dev/null
+sudo chmod 755 "$CLI"
 "$APP/Contents/Resources/InstallSupport/setup-launch-agent.sh" install
 ```
 
-La actualización del enlace requiere una cuenta de administrador; el helper
+La actualización del comando requiere una cuenta de administrador; el helper
 registra el inicio automático y el servicio XPC para CLI/MCP. Comprueba el
 resultado con `which gdw-vault` y `gdw-vault version`. La configuración del
 cliente MCP (por ejemplo, VS Code) sigue siendo aparte.

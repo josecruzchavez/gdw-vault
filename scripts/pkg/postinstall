@@ -6,12 +6,12 @@ MCP_EXECUTABLE="/Applications/GDW Vault.app/Contents/Helpers/GDW Vault MCP.app/C
 LAUNCH_AGENT_HELPER="/Applications/GDW Vault.app/Contents/Resources/InstallSupport/setup-launch-agent.sh"
 CLI_PATH="/usr/local/bin/gdw-vault"
 
-if [[ ! -x "$APP_EXECUTABLE" || ! -x "$LAUNCH_AGENT_HELPER" ]]; then
+if [[ ! -x "$APP_EXECUTABLE" || ! -x "$MCP_EXECUTABLE" || ! -x "$LAUNCH_AGENT_HELPER" ]]; then
     echo "La instalación no contiene los archivos requeridos de GDW Vault." >&2
     exit 1
 fi
 
-legacy_wrapper_matches() {
+wrapper_matches() {
     local expected
     expected="#!/bin/bash
 exec \"$MCP_EXECUTABLE\" \"\$@\""
@@ -19,28 +19,34 @@ exec \"$MCP_EXECUTABLE\" \"\$@\""
     [[ "$(cat "$CLI_PATH" 2>/dev/null || true)" == "$expected" ]]
 }
 
+owned_cli_target() {
+    local target="$1"
+    [[ "$target" == "$APP_EXECUTABLE" || "$target" == "$MCP_EXECUTABLE" ]]
+}
+
+install_cli_wrapper() {
+    local tmp="${CLI_PATH}.tmp.$$"
+    printf '#!/bin/bash\nexec "%s" "$@"\n' "$MCP_EXECUTABLE" > "$tmp"
+    /bin/chmod 755 "$tmp"
+    /bin/mv -f "$tmp" "$CLI_PATH"
+}
+
 /bin/mkdir -p /usr/local/bin
 if [[ -L "$CLI_PATH" ]]; then
-    case "$(/usr/bin/readlink "$CLI_PATH")" in
-    "$APP_EXECUTABLE")
-        ;;
-    "$MCP_EXECUTABLE")
+    if owned_cli_target "$(/usr/bin/readlink "$CLI_PATH")"; then
         /bin/rm -f "$CLI_PATH"
-        /bin/ln -s "$APP_EXECUTABLE" "$CLI_PATH"
-        ;;
-    *)
+        install_cli_wrapper
+    else
         echo "Se conservó $CLI_PATH porque no pertenece a GDW Vault." >&2
-        ;;
-    esac
+    fi
 elif [[ -e "$CLI_PATH" ]]; then
-    if legacy_wrapper_matches; then
-        /bin/rm -f "$CLI_PATH"
-        /bin/ln -s "$APP_EXECUTABLE" "$CLI_PATH"
+    if wrapper_matches; then
+        /bin/chmod 755 "$CLI_PATH"
     else
         echo "Se conservó $CLI_PATH porque no pertenece a GDW Vault." >&2
     fi
 else
-    /bin/ln -s "$APP_EXECUTABLE" "$CLI_PATH"
+    install_cli_wrapper
 fi
 
 "$LAUNCH_AGENT_HELPER" install

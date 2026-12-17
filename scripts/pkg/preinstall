@@ -10,10 +10,11 @@ owned_cli_target() {
     [[ "$target" == "$APP_EXECUTABLE" || "$target" == "$MCP_EXECUTABLE" ]]
 }
 
-# Versiones anteriores de install.sh y la guía manual del .dmg/.zip creaban
-# un script wrapper hacia el helper MCP. Se reconoce por contenido exacto
-# para permitir la actualización; postinstall lo migra a un symlink.
-legacy_wrapper_matches() {
+# El wrapper canónico ejecuta el helper MCP auxiliar, no el ejecutable de la
+# app GUI. Se reconoce por contenido exacto; postinstall normaliza a ese
+# wrapper cualquier symlink propio de versiones anteriores (incluido el
+# symlink al ejecutable principal del paquete 1.7.3).
+wrapper_matches() {
     local expected
     expected="#!/bin/bash
 exec \"$MCP_EXECUTABLE\" \"\$@\""
@@ -27,7 +28,7 @@ if [[ -e "$CLI_PATH" || -L "$CLI_PATH" ]]; then
             echo "No se instalará GDW Vault: $CLI_PATH apunta a otro destino y no pertenece a esta app." >&2
             exit 1
         fi
-    elif ! legacy_wrapper_matches; then
+    elif ! wrapper_matches; then
         echo "No se instalará GDW Vault: $CLI_PATH ya existe y no pertenece a esta app." >&2
         exit 1
     fi

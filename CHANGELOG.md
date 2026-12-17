@@ -17,11 +17,16 @@
   entre procesos (`O_APPEND`), eventos de arranque y bloqueo de instancia con
   PID, activación y estado del menú, llamadas a herramientas MCP y evaluación
   de Touch ID.
-- Corrige el conflicto de instalación entre `install.sh` y el paquete `.pkg`:
-  `install.sh` ahora crea `/usr/local/bin/gdw-vault` como enlace simbólico (igual
-  que el paquete); `preinstall` reconoce el wrapper legado que apunta al helper
-  MCP para permitir la actualización, `postinstall` lo migra a enlace simbólico
-  y la guía del CLI tras `.dmg`/`.zip` genera ese mismo enlace.
+- Separa la identidad del CLI/MCP de la app GUI: `/usr/local/bin/gdw-vault`
+  ejecuta el helper `GDW Vault MCP` auxiliar y nunca el ejecutable principal,
+  por lo que abrir GDW Vault desde Aplicaciones o Finder siempre inicia la
+  interfaz aunque haya procesos MCP activos. `install.sh`, `preinstall`,
+  `postinstall`, `uninstall-pkg.sh` y la guía del CLI migran instalaciones
+  anteriores y conservan archivos ajenos; la extensión de VS Code y el cask de
+  Homebrew también apuntan al helper.
+- Al abrir manualmente la app desde Finder o Aplicaciones se muestra el menú de
+  inmediato, aunque la instancia sea la primera; el arranque automático del
+  LaunchAgent no abre el menú.
 
 ## 1.7.2 — 2026-12-04
 

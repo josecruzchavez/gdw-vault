@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let showRequestNotification = "mx.gdw.vault.show-status-item"
+    private static let launchAgentLabel = "mx.gdw.vault"
     private var item: NSStatusItem!
     private var menu: NSMenu!
     private var isMenuOpen = false
@@ -46,6 +47,22 @@ final class StatusUI: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.item.button?.toolTip = update.map {
                 "GDW Vault — versión \($0.version) disponible"
             } ?? "GDW Vault (nativo)"
+        }
+        let xpcServiceName = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] ?? "none"
+        let launchedByAgent = xpcServiceName == Self.launchAgentLabel
+        DiagnosticLogger.record(
+            "launch_context",
+            "launched_by_agent=\(launchedByAgent) xpc_service_name=\(xpcServiceName) \(uiState())")
+        if !launchedByAgent {
+            // Apertura manual desde Finder/Aplicaciones: mostrar el menú de
+            // inmediato para que abrir la app siempre tenga una respuesta
+            // visible. El LaunchAgent de inicio de sesión no abre el menú.
+            let requestID = "launch-\(String(UUID().uuidString.prefix(8)))"
+            DiagnosticLogger.record("launch_show_menu_requested", "request_id=\(requestID) \(uiState())")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.item != nil else { return }
+                self.enqueueShowMenu(requestID: requestID)
+            }
         }
         DiagnosticLogger.record("did_finish_launching_end", uiState())
     }

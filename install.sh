@@ -2,7 +2,7 @@
 # Instala GDW Vault como aplicación de macOS:
 #   1. Copia el .app a /Applications
 #   2. Crea un LaunchAgent para arrancar al iniciar sesión
-#   3. Actualiza el wrapper local y el enlace simbólico CLI hacia /Applications
+#   3. Crea el wrapper CLI global (gdw-vault) que ejecuta el helper MCP auxiliar
 #
 # Uso:
 #   ./install.sh            instalar
@@ -20,10 +20,12 @@ LAUNCH_AGENT_HELPER="$(dirname "$0")/scripts/setup-launch-agent.sh"
 APP_EXECUTABLE="$INSTALLED_APP/Contents/MacOS/GDW Vault"
 MCP_EXECUTABLE="$INSTALLED_APP/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP"
 
-# El .pkg instala $CLI_LINK como symlink a APP_EXECUTABLE. Las versiones
-# anteriores de install.sh creaban un script wrapper hacia MCP_EXECUTABLE;
-# se reconoce para migrarlo sin confundirlo con un archivo ajeno.
-legacy_wrapper_matches() {
+# El wrapper canónico ejecuta el helper MCP auxiliar (no el ejecutable de la
+# app GUI): así los procesos de CLI/MCP no se registran en LaunchServices como
+# la app principal y abrir GDW Vault desde Finder/Aplicaciones siempre funciona.
+# Los symlinks a cualquiera de los dos ejecutables se aceptan para migrar
+# instalaciones anteriores (por ejemplo, el paquete 1.7.3).
+wrapper_matches() {
     local expected
     expected="#!/bin/bash
 exec \"$MCP_EXECUTABLE\" \"\$@\""
@@ -42,7 +44,7 @@ uninstall() {
     rm -f "$PLIST"
     if [[ -L "$CLI_LINK" ]] && owned_cli_target "$(readlink "$CLI_LINK")"; then
         sudo rm -f "$CLI_LINK"
-    elif legacy_wrapper_matches; then
+    elif wrapper_matches; then
         sudo rm -f "$CLI_LINK"
     fi
     rm -rf "$INSTALLED_APP"
@@ -58,7 +60,7 @@ fi
 if [[ -L "$CLI_LINK" ]] && ! owned_cli_target "$(readlink "$CLI_LINK")"; then
     echo "✕ $CLI_LINK apunta a otro destino; revísalo antes de cambiarlo." >&2
     exit 1
-elif [[ -e "$CLI_LINK" && ! -L "$CLI_LINK" ]] && ! legacy_wrapper_matches; then
+elif [[ -e "$CLI_LINK" && ! -L "$CLI_LINK" ]] && ! wrapper_matches; then
     echo "✕ $CLI_LINK existe y no pertenece a esta app; revísalo antes de cambiarlo." >&2
     exit 1
 fi
@@ -89,20 +91,28 @@ GDW_VAULT_APP_PATH="$INSTALLED_APP" bash "$LAUNCH_AGENT_HELPER" install
 # si no Spotlight/Launchpad la muestran duplicada.
 rm -rf "$APP_DIR"
 
-# 3. Wrapper local del repositorio y enlace simbólico CLI global
+# 3. Wrapper local del repositorio y wrapper CLI global hacia el helper MCP
 echo "==> Actualizando wrapper CLI…"
 cat > "$WRAPPER" <<WRAPPER
 #!/bin/bash
 exec "$MCP_EXECUTABLE" "\$@"
 WRAPPER
 chmod +x "$WRAPPER"
-echo "==> Actualizando enlace simbólico CLI global…"
+echo "==> Actualizando wrapper CLI global…"
 sudo mkdir -p "$(dirname "$CLI_LINK")"
+CLI_WRAPPER_TMP="$(mktemp)"
+trap 'rm -f "$CLI_WRAPPER_TMP"' EXIT
+cat > "$CLI_WRAPPER_TMP" <<WRAPPER
+#!/bin/bash
+exec "$MCP_EXECUTABLE" "\$@"
+WRAPPER
 if [[ -e "$CLI_LINK" || -L "$CLI_LINK" ]]; then
-    # Symlink propio o wrapper legado ya validados al inicio.
+    # Wrapper o symlink propio ya validados al inicio.
     sudo rm -f "$CLI_LINK"
 fi
-sudo ln -s "$APP_EXECUTABLE" "$CLI_LINK"
+sudo install -m 755 "$CLI_WRAPPER_TMP" "$CLI_LINK"
+rm -f "$CLI_WRAPPER_TMP"
+trap - EXIT
 
 echo "✓ Instalado:"
 echo "  App:        $INSTALLED_APP"
