@@ -2,6 +2,7 @@
 set -euo pipefail
 
 APP_EXECUTABLE="/Applications/GDW Vault.app/Contents/MacOS/GDW Vault"
+MCP_EXECUTABLE="/Applications/GDW Vault.app/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP"
 LAUNCH_AGENT_HELPER="/Applications/GDW Vault.app/Contents/Resources/InstallSupport/setup-launch-agent.sh"
 CLI_PATH="/usr/local/bin/gdw-vault"
 
@@ -10,8 +11,35 @@ if [[ ! -x "$APP_EXECUTABLE" || ! -x "$LAUNCH_AGENT_HELPER" ]]; then
     exit 1
 fi
 
+legacy_wrapper_matches() {
+    local expected
+    expected="#!/bin/bash
+exec \"$MCP_EXECUTABLE\" \"\$@\""
+    [[ -f "$CLI_PATH" && ! -L "$CLI_PATH" ]] || return 1
+    [[ "$(cat "$CLI_PATH" 2>/dev/null || true)" == "$expected" ]]
+}
+
 /bin/mkdir -p /usr/local/bin
-if [[ ! -L "$CLI_PATH" ]]; then
+if [[ -L "$CLI_PATH" ]]; then
+    case "$(/usr/bin/readlink "$CLI_PATH")" in
+    "$APP_EXECUTABLE")
+        ;;
+    "$MCP_EXECUTABLE")
+        /bin/rm -f "$CLI_PATH"
+        /bin/ln -s "$APP_EXECUTABLE" "$CLI_PATH"
+        ;;
+    *)
+        echo "Se conservó $CLI_PATH porque no pertenece a GDW Vault." >&2
+        ;;
+    esac
+elif [[ -e "$CLI_PATH" ]]; then
+    if legacy_wrapper_matches; then
+        /bin/rm -f "$CLI_PATH"
+        /bin/ln -s "$APP_EXECUTABLE" "$CLI_PATH"
+    else
+        echo "Se conservó $CLI_PATH porque no pertenece a GDW Vault." >&2
+    fi
+else
     /bin/ln -s "$APP_EXECUTABLE" "$CLI_PATH"
 fi
 

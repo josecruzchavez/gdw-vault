@@ -3,9 +3,31 @@ set -euo pipefail
 
 CLI_PATH="/usr/local/bin/gdw-vault"
 APP_EXECUTABLE="/Applications/GDW Vault.app/Contents/MacOS/GDW Vault"
+MCP_EXECUTABLE="/Applications/GDW Vault.app/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP"
+
+owned_cli_target() {
+    local target="$1"
+    [[ "$target" == "$APP_EXECUTABLE" || "$target" == "$MCP_EXECUTABLE" ]]
+}
+
+# Versiones anteriores de install.sh y la guía manual del .dmg/.zip creaban
+# un script wrapper hacia el helper MCP. Se reconoce por contenido exacto
+# para permitir la actualización; postinstall lo migra a un symlink.
+legacy_wrapper_matches() {
+    local expected
+    expected="#!/bin/bash
+exec \"$MCP_EXECUTABLE\" \"\$@\""
+    [[ -f "$CLI_PATH" && ! -L "$CLI_PATH" ]] || return 1
+    [[ "$(cat "$CLI_PATH" 2>/dev/null || true)" == "$expected" ]]
+}
 
 if [[ -e "$CLI_PATH" || -L "$CLI_PATH" ]]; then
-    if [[ ! -L "$CLI_PATH" || "$(/usr/bin/readlink "$CLI_PATH")" != "$APP_EXECUTABLE" ]]; then
+    if [[ -L "$CLI_PATH" ]]; then
+        if ! owned_cli_target "$(/usr/bin/readlink "$CLI_PATH")"; then
+            echo "No se instalará GDW Vault: $CLI_PATH apunta a otro destino y no pertenece a esta app." >&2
+            exit 1
+        fi
+    elif ! legacy_wrapper_matches; then
         echo "No se instalará GDW Vault: $CLI_PATH ya existe y no pertenece a esta app." >&2
         exit 1
     fi

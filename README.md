@@ -159,21 +159,28 @@ misma configuración.
 #### Configurar el CLI después de instalar el `.dmg` o `.zip`
 
 La app debe estar en `/Applications/GDW Vault.app`. Crea o actualiza el enlace
-del CLI para que use el ejecutable MCP auxiliar:
+simbólico del CLI hacia el ejecutable de la app (el mismo que usa el `.pkg`):
 
 ```bash
 APP="/Applications/GDW Vault.app"
 CLI="/usr/local/bin/gdw-vault"
+APP_EXECUTABLE="$APP/Contents/MacOS/GDW Vault"
 MCP="$APP/Contents/Helpers/GDW Vault MCP.app/Contents/MacOS/GDW Vault MCP"
 sudo mkdir -p /usr/local/bin
-if [ -L "$CLI" ]; then
+if [ -e "$CLI" ] || [ -L "$CLI" ]; then
+  if [ -L "$CLI" ]; then
+    TARGET="$(readlink "$CLI")"
+    if [ "$TARGET" != "$APP_EXECUTABLE" ] && [ "$TARGET" != "$MCP" ]; then
+      echo "$CLI apunta a otro destino; revísalo antes de cambiarlo." >&2
+      exit 1
+    fi
+  elif ! grep -Fqx "exec \"$MCP\" \"\$@\"" "$CLI"; then
+    echo "$CLI existe y no pertenece a esta app; revísalo antes de cambiarlo." >&2
+    exit 1
+  fi
   sudo rm -f "$CLI"
-elif [ -e "$CLI" ] && ! grep -Fqx "exec \"$MCP\" \"\$@\"" "$CLI"; then
-  echo "$CLI existe y no es un enlace simbólico; revísalo antes de cambiarlo." >&2
-  exit 1
 fi
-printf '#!/bin/bash\nexec "%s" "$@"\n' "$MCP" | sudo tee "$CLI" >/dev/null
-sudo chmod 755 "$CLI"
+sudo ln -s "$APP_EXECUTABLE" "$CLI"
 "$APP/Contents/Resources/InstallSupport/setup-launch-agent.sh" install
 ```
 

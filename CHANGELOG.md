@@ -17,6 +17,11 @@
   entre procesos (`O_APPEND`), eventos de arranque y bloqueo de instancia con
   PID, activación y estado del menú, llamadas a herramientas MCP y evaluación
   de Touch ID.
+- Corrige el conflicto de instalación entre `install.sh` y el paquete `.pkg`:
+  `install.sh` ahora crea `/usr/local/bin/gdw-vault` como enlace simbólico (igual
+  que el paquete); `preinstall` reconoce el wrapper legado que apunta al helper
+  MCP para permitir la actualización, `postinstall` lo migra a enlace simbólico
+  y la guía del CLI tras `.dmg`/`.zip` genera ese mismo enlace.
 
 ## 1.7.2 — 2026-12-04
 
